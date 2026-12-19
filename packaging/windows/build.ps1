@@ -68,9 +68,14 @@ Push-Location $Root
 try {
   $commit = (& git rev-parse HEAD).Trim()
   if (-not $Version) {
-    $Version = (& git describe --tags --always 2>$null)
-    if (-not $Version) { $Version = $commit.Substring(0, 7) }
-    $Version = $Version.Trim().TrimStart('v')
+    # Needs release tags; forks often lack them, so fetch them from upstream.
+    & git fetch --quiet --tags https://github.com/seerr-team/seerr 2>$null
+    $Version = (& git describe --tags --match 'v[0-9]*' 2>$null)
+    if ($Version) {
+      $Version = $Version.Trim().TrimStart('v')
+    } else {
+      $Version = "dev-$($commit.Substring(0, 7))"
+    }
   }
   Write-Host "Building Seerr $Version ($commit) for Windows" -ForegroundColor Green
 

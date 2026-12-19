@@ -94,3 +94,5 @@ devenv.local.yaml
 
 # Windows installer build output
 packaging/windows/out/
+# Next.js telemetry setting written during CI-style builds
+/cache/
