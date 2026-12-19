@@ -36,7 +36,7 @@ import useSWR, { useSWRConfig } from 'swr';
 
 // How often the Discover page re-fetches requests and recently added media
 // while it is visible, so status changes show without a manual reload.
-const DISCOVER_REFRESH_INTERVAL = 30 * 1000;
+const DISCOVER_REFRESH_INTERVAL = 10 * 1000;
 
 const isLiveDiscoverKey = (key: unknown) =>
   typeof key === 'string' &&
