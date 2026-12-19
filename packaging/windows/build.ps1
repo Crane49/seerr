@@ -14,11 +14,14 @@
 
 .EXAMPLE
   pwsh packaging\windows\build.ps1
-  pwsh packaging\windows\build.ps1 -Version 3.5.2 -SkipInstaller
+  pwsh packaging\windows\build.ps1 -Version 3.5.2-win.1 -UpdateRepo Crane49/seerr
 #>
 [CmdletBinding()]
 param(
+  # Release version, e.g. 3.5.2-win.1. Leave empty for a development build.
   [string]$Version,
+  # GitHub "owner/repo" the installed app checks for updates.
+  [string]$UpdateRepo = $(if ($env:GITHUB_REPOSITORY) { $env:GITHUB_REPOSITORY } else { 'seerr-team/seerr' }),
   [string]$NodeVersion = '24.24.0',
   [string]$NodeSha256 = '97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc',
   [string]$WinSWVersion = 'v2.15.0',
@@ -67,16 +70,14 @@ if ($buildNodeMajor -ne $bundledNodeMajor) {
 Push-Location $Root
 try {
   $commit = (& git rev-parse HEAD).Trim()
-  if (-not $Version) {
-    # Needs release tags; forks often lack them, so fetch them from upstream.
-    & git fetch --quiet --tags https://github.com/seerr-team/seerr 2>$null
-    $Version = (& git describe --tags --match 'v[0-9]*' 2>$null)
-    if ($Version) {
-      $Version = $Version.Trim().TrimStart('v')
-    } else {
-      $Version = "dev-$($commit.Substring(0, 7))"
-    }
+  # Without -Version this is a development build: the app reports
+  # "develop-<commit>" and the installer is labelled dev-<short commit>.
+  $Version = $Version.Trim().TrimStart('v')
+  $IsRelease = [bool]$Version
+  if ($IsRelease -and $Version -notmatch '^\d+\.\d+\.\d+([-+][0-9A-Za-z.-]+)?$') {
+    throw "Version '$Version' is not a semantic version such as 3.5.2 or 3.5.2-win.1"
   }
+  if (-not $IsRelease) { $Version = "dev-$($commit.Substring(0, 7))" }
   Write-Host "Building Seerr $Version ($commit) for Windows" -ForegroundColor Green
 
   # --- 1. Build the app ------------------------------------------------------
@@ -103,6 +104,14 @@ try {
   }
   New-Item -ItemType Directory -Force -Path (Join-Path $StageApp 'bin') | Out-Null
   Copy-Item -Force (Join-Path $Root 'bin\prepare.mjs') (Join-Path $StageApp 'bin\prepare.mjs')
+
+  # Release builds report their own version instead of develop-<commit>.
+  if ($IsRelease) {
+    $pkgPath = Join-Path $StageApp 'package.json'
+    $pkg = [IO.File]::ReadAllText($pkgPath)
+    $pkg = [regex]::Replace($pkg, '"version":\s*"[^"]*"', "`"version`": `"$Version`"", 1)
+    [IO.File]::WriteAllText($pkgPath, $pkg)
+  }
 
   # Same marker the Docker image writes, so the app reports its build commit.
   Set-Content -Encoding ascii -Path (Join-Path $StageApp 'committag.json') -Value "{`"commitTag`": `"$commit`"}"
@@ -137,7 +146,9 @@ Copy-Item -Force (Join-Path $nodeExtract 'LICENSE') (Join-Path $stageNode 'LICEN
 $winsw = Join-Path $Downloads "WinSW-x64-$WinSWVersion.exe"
 Get-VerifiedDownload "https://github.com/winsw/winsw/releases/download/$WinSWVersion/WinSW-x64.exe" $winsw $WinSWSha256
 Copy-Item -Force $winsw (Join-Path $Stage 'seerr-service.exe')
-Copy-Item -Force (Join-Path $PackagingDir 'seerr-service.xml') (Join-Path $Stage 'seerr-service.xml')
+$serviceXml = [IO.File]::ReadAllText((Join-Path $PackagingDir 'seerr-service.xml'))
+$serviceXml = $serviceXml.Replace('@UPDATE_REPO@', $UpdateRepo)
+[IO.File]::WriteAllText((Join-Path $Stage 'seerr-service.xml'), $serviceXml)
 
 $stageSize = (Get-ChildItem $Stage -Recurse -File | Measure-Object Length -Sum).Sum / 1MB
 Write-Host ("Staged {0:N0} MB in {1}" -f $stageSize, $Stage) -ForegroundColor Green
