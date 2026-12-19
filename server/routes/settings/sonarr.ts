@@ -1,4 +1,5 @@
 import SonarrAPI from '@server/api/servarr/sonarr';
+import { sonarrScanner } from '@server/lib/scanners/sonarr';
 import type { SonarrSettings } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
@@ -32,6 +33,17 @@ sonarrRoutes.post('/', async (req, res) => {
 
   settings.sonarr = [...settings.sonarr, newSonarr];
   await settings.save();
+
+  // Pick up what this server already has right away, instead of waiting for
+  // the nightly scan, so existing titles don't show as unrequested.
+  if (!sonarrScanner.status().running) {
+    sonarrScanner.run().catch((e) =>
+      logger.error('Sonarr scan after adding a server failed', {
+        label: 'Sonarr',
+        errorMessage: e.message,
+      })
+    );
+  }
 
   return res.status(201).json(newSonarr);
 });
