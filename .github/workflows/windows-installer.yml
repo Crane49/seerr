@@ -98,7 +98,12 @@ jobs:
 
           See [packaging/windows/README.md](https://github.com/${GH_REPO}/blob/${TAG}/packaging/windows/README.md) for details and for moving an existing install.
           NOTES
-          gh release create "$TAG" installer/*.exe \
-            --title "Seerr ${VERSION} for Windows" \
-            --notes-file notes.md \
-            --verify-tag
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # Release was created by hand from the tag: just attach the installer.
+            gh release upload "$TAG" installer/*.exe --clobber
+          else
+            gh release create "$TAG" installer/*.exe \
+              --title "Seerr ${VERSION} for Windows" \
+              --notes-file notes.md \
+              --verify-tag
+          fi
