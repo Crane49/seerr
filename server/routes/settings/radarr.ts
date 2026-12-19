@@ -1,4 +1,5 @@
 import RadarrAPI from '@server/api/servarr/radarr';
+import { radarrScanner } from '@server/lib/scanners/radarr';
 import type { RadarrSettings } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
@@ -32,6 +33,17 @@ radarrRoutes.post('/', async (req, res) => {
 
   settings.radarr = [...settings.radarr, newRadarr];
   await settings.save();
+
+  // Pick up what this server already has right away, instead of waiting for
+  // the nightly scan, so existing titles don't show as unrequested.
+  if (!radarrScanner.status().running) {
+    radarrScanner.run().catch((e) =>
+      logger.error('Radarr scan after adding a server failed', {
+        label: 'Radarr',
+        errorMessage: e.message,
+      })
+    );
+  }
 
   return res.status(201).json(newRadarr);
 });
