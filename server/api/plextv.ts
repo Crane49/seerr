@@ -1,4 +1,7 @@
-import type { PlexDevice } from '@server/interfaces/api/plexInterfaces';
+import type {
+  PlexDevice,
+  PlexHomeUser,
+} from '@server/interfaces/api/plexInterfaces';
 import cacheManager from '@server/lib/cache';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
@@ -92,9 +95,38 @@ interface UsersResponse {
         username: string;
         email: string;
         thumb: string;
+        home?: string;
+        restricted?: string;
       };
-      Server: ServerResponse[];
+      Server?: ServerResponse[];
     }[];
+  };
+}
+
+interface HomeUsersResponse {
+  MediaContainer?: {
+    User?: {
+      $: {
+        id: string;
+        uuid: string;
+        title: string;
+        username?: string;
+        thumb: string;
+        admin?: string;
+        guest?: string;
+        restricted?: string;
+        protected?: string;
+      };
+    }[];
+  };
+}
+
+interface HomeUserSwitchResponse {
+  user?: {
+    $: {
+      authenticationToken?: string;
+      authToken?: string;
+    };
   };
 }
 
@@ -300,6 +332,12 @@ class PlexTvAPI extends ExternalAPI {
         );
       }
 
+      // Plex Home members (including managed accounts) can use the
+      // owner's servers without being listed as shared on them
+      if (user.$.home === '1') {
+        return true;
+      }
+
       return !!user.Server?.find(
         (server) => server.$.machineIdentifier === settings.plex.machineId
       );
@@ -319,6 +357,63 @@ class PlexTvAPI extends ExternalAPI {
       response.data
     )) as UsersResponse;
     return parsedXml;
+  }
+
+  public async getHomeUsers(): Promise<PlexHomeUser[]> {
+    const response = await this.axios.get('/api/home/users', {
+      headers: { Accept: 'application/xml' },
+      transformResponse: [],
+      responseType: 'text',
+    });
+
+    const parsedXml = (await xml2js.parseStringPromise(
+      response.data
+    )) as HomeUsersResponse;
+
+    return (parsedXml.MediaContainer?.User ?? [])
+      .filter((user) => user.$.guest !== '1')
+      .map((user) => ({
+        id: parseInt(user.$.id),
+        uuid: user.$.uuid,
+        title: user.$.title,
+        username: user.$.username ?? '',
+        thumb: user.$.thumb,
+        admin: user.$.admin === '1',
+        restricted: user.$.restricted === '1',
+        protected: user.$.protected === '1',
+      }));
+  }
+
+  /**
+   * Switches to another member of the Plex Home and returns that member's
+   * auth token. Plex validates the PIN for protected profiles.
+   */
+  public async switchHomeUser(userId: number, pin?: string): Promise<string> {
+    const response = await this.axios.post(
+      `/api/home/users/${userId}/switch`,
+      undefined,
+      {
+        params: pin ? { pin } : undefined,
+        headers: {
+          Accept: 'application/xml',
+          'X-Plex-Client-Identifier': randomUUID(),
+        },
+        transformResponse: [],
+        responseType: 'text',
+      }
+    );
+
+    const parsedXml = (await xml2js.parseStringPromise(
+      response.data
+    )) as HomeUserSwitchResponse;
+    const token =
+      parsedXml.user?.$.authenticationToken ?? parsedXml.user?.$.authToken;
+
+    if (!token) {
+      throw new Error('No auth token returned when switching Plex Home user');
+    }
+
+    return token;
   }
 
   private async fetchWatchlistItemMetadata(watchlistItem: {

@@ -268,7 +268,8 @@ const PlexImportModal = ({ onCancel, onComplete }: PlexImportProps) => {
                                 <div className="text-base font-bold leading-5">
                                   {user.username}
                                 </div>
-                                {user.username &&
+                                {user.email &&
+                                  user.username &&
                                   user.username.toLowerCase() !==
                                     user.email && (
                                     <div className="text-sm leading-5 text-gray-300">

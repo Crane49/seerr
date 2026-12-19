@@ -7,6 +7,7 @@ import PageTitle from '@app/components/Common/PageTitle';
 import LanguagePicker from '@app/components/Layout/LanguagePicker';
 import JellyfinLogin from '@app/components/Login/JellyfinLogin';
 import LocalLogin from '@app/components/Login/LocalLogin';
+import PlexHomeUserModal from '@app/components/Login/PlexHomeUserModal';
 import PlexLoginButton from '@app/components/Login/PlexLoginButton';
 import useSettings from '@app/hooks/useSettings';
 import { useUser } from '@app/hooks/useUser';
@@ -14,6 +15,7 @@ import defineMessages from '@app/utils/defineMessages';
 import { Transition } from '@headlessui/react';
 import { XCircleIcon } from '@heroicons/react/24/solid';
 import { MediaServerType, ServerType } from '@server/constants/server';
+import type { PlexHomeUser } from '@server/interfaces/api/plexInterfaces';
 import axios from 'axios';
 import { useRouter } from 'next/dist/client/router';
 import Image from 'next/image';
@@ -40,6 +42,7 @@ const Login = () => {
   const [error, setError] = useState('');
   const [isProcessing, setProcessing] = useState(false);
   const [authToken, setAuthToken] = useState<string | undefined>(undefined);
+  const [homeUsers, setHomeUsers] = useState<PlexHomeUser[]>([]);
   const [mediaServerLogin, setMediaServerLogin] = useState(
     settings.currentSettings.mediaServerLogin
   );
@@ -51,6 +54,17 @@ const Login = () => {
     const login = async () => {
       setProcessing(true);
       try {
+        // If the account belongs to a Plex Home, let the user pick which
+        // Home member (e.g. a managed account) to sign in as
+        const { data: plexHomeUsers } = await axios.post<PlexHomeUser[]>(
+          '/api/v1/auth/plex/home-users',
+          { authToken }
+        );
+        if (plexHomeUsers.length > 0) {
+          setHomeUsers(plexHomeUsers);
+          return;
+        }
+
         const response = await axios.post('/api/v1/auth/plex', { authToken });
 
         if (response.data?.id) {
@@ -159,6 +173,18 @@ const Login = () => {
           ) ?? []
         }
       />
+      {authToken && homeUsers.length > 0 && (
+        <PlexHomeUserModal
+          authToken={authToken}
+          homeUsers={homeUsers}
+          onCancel={() => {
+            setHomeUsers([]);
+            setAuthToken(undefined);
+            setProcessing(false);
+          }}
+          onComplete={() => revalidate()}
+        />
+      )}
       <div className="absolute right-4 top-4 z-50">
         <LanguagePicker />
       </div>

@@ -430,3 +430,85 @@ describe('PlexTvAPI.getWatchlist', () => {
     });
   });
 });
+
+describe('PlexTvAPI Plex Home users', () => {
+  afterEach(() => {
+    mock.restoreAll();
+    cacheManager.getCache('plextv').flush();
+  });
+
+  it('lists Home members, including managed accounts, and skips guests', async () => {
+    const api = new PlexTvAPI('token-home');
+    mock.method(getAxios(api), 'get', async () => ({
+      status: 200,
+      headers: {},
+      data: `<?xml version="1.0" encoding="UTF-8"?>
+<MediaContainer friendlyName="myPlex" size="3">
+  <User id="1" uuid="a1" admin="1" guest="0" restricted="0" protected="1" title="Admin" username="admin" email="admin@example.com" thumb="https://plex.tv/users/a1/avatar"/>
+  <User id="2" uuid="b2" admin="0" guest="0" restricted="1" protected="0" title="Kid" username="" email="" thumb="https://plex.tv/users/b2/avatar"/>
+  <User id="3" uuid="c3" admin="0" guest="1" restricted="1" protected="0" title="Guest" username="" email="" thumb=""/>
+</MediaContainer>`,
+    }));
+
+    const users = await api.getHomeUsers();
+
+    assert.deepEqual(users, [
+      {
+        id: 1,
+        uuid: 'a1',
+        title: 'Admin',
+        username: 'admin',
+        thumb: 'https://plex.tv/users/a1/avatar',
+        admin: true,
+        restricted: false,
+        protected: true,
+      },
+      {
+        id: 2,
+        uuid: 'b2',
+        title: 'Kid',
+        username: '',
+        thumb: 'https://plex.tv/users/b2/avatar',
+        admin: false,
+        restricted: true,
+        protected: false,
+      },
+    ]);
+  });
+
+  it('switches to a Home member with a PIN and returns their token', async () => {
+    const api = new PlexTvAPI('token-home');
+    let requestUrl: string | undefined;
+    let requestConfig: AxiosRequestConfig | undefined;
+    mock.method(
+      getAxios(api),
+      'post',
+      async (url: string, _data: unknown, config?: AxiosRequestConfig) => {
+        requestUrl = url;
+        requestConfig = config;
+        return {
+          status: 201,
+          headers: {},
+          data: '<user id="2" title="Kid" authenticationToken="kid-token"/>',
+        };
+      }
+    );
+
+    const token = await api.switchHomeUser(2, '1234');
+
+    assert.equal(token, 'kid-token');
+    assert.equal(requestUrl, '/api/home/users/2/switch');
+    assert.deepEqual(requestConfig?.params, { pin: '1234' });
+  });
+
+  it('throws when Plex does not return a token for the switched user', async () => {
+    const api = new PlexTvAPI('token-home');
+    mock.method(getAxios(api), 'post', async () => ({
+      status: 200,
+      headers: {},
+      data: '<user id="2" title="Kid"/>',
+    }));
+
+    await assert.rejects(api.switchHomeUser(2));
+  });
+});

@@ -543,22 +543,23 @@ settingsRoutes.get(
         where: { id: 1 },
       });
       const plexApi = new PlexTvAPI(admin.plexToken ?? '');
+      // Plex Home managed accounts have no email, but can still be imported
       const plexUsers = (await plexApi.getUsers()).MediaContainer.User.map(
         (user) => user.$
-      ).filter((user) => user.email);
+      )
+        .filter((user) => user.email || user.home === '1')
+        .map((user) => ({
+          ...user,
+          username: user.username || user.title,
+          email: user.email ?? '',
+        }));
 
-      const unimportedPlexUsers: {
-        id: string;
-        title: string;
-        username: string;
-        email: string;
-        thumb: string;
-      }[] = [];
+      const unimportedPlexUsers: typeof plexUsers = [];
 
       const plexIds = plexUsers.map((plexUser) => plexUser.id);
-      const plexEmails = plexUsers.map((plexUser) =>
-        plexUser.email.toLowerCase()
-      );
+      const plexEmails = plexUsers
+        .filter((plexUser) => plexUser.email)
+        .map((plexUser) => plexUser.email.toLowerCase());
       if (!plexIds.length) plexIds.push('-1');
       if (!plexEmails.length) plexEmails.push('@');
 
@@ -573,7 +574,7 @@ settingsRoutes.get(
             !existingUsers.find(
               (user) =>
                 user.plexId === parseInt(plexUser.id) ||
-                user.email === plexUser.email.toLowerCase()
+                (plexUser.email && user.email === plexUser.email.toLowerCase())
             ) &&
             (await plexApi.checkUserAccess(parseInt(plexUser.id)))
           ) {

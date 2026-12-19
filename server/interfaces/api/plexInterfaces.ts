@@ -42,3 +42,15 @@ export interface PlexDevice {
   sourceTitle?: string;
   connection: PlexConnection[];
 }
+
+export interface PlexHomeUser {
+  id: number;
+  uuid: string;
+  title: string;
+  username: string;
+  thumb: string;
+  admin: boolean;
+  restricted: boolean;
+  protected: boolean;
+  current?: boolean;
+}

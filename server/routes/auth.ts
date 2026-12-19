@@ -76,10 +76,59 @@ authRoutes.get('/me', isAuthenticated(), async (req, res) => {
   });
 });
 
+authRoutes.post('/plex/home-users', async (req, res, next) => {
+  const settings = getSettings();
+  const body = req.body as { authToken?: string };
+
+  if (!body.authToken) {
+    return next({
+      status: 500,
+      message: 'Authentication token required.',
+    });
+  }
+
+  if (
+    settings.main.mediaServerType !== MediaServerType.PLEX ||
+    !settings.main.mediaServerLogin
+  ) {
+    return res.status(200).json([]);
+  }
+
+  try {
+    const plextv = new PlexTvAPI(body.authToken);
+    const [account, homeUsers] = await Promise.all([
+      plextv.getUser(),
+      plextv.getHomeUsers(),
+    ]);
+
+    // Only offer a profile picker when there is someone to pick
+    return res.status(200).json(
+      homeUsers.length > 1
+        ? homeUsers.map((homeUser) => ({
+            ...homeUser,
+            // The signed-in account doesn't need its own PIN
+            current: homeUser.id === account.id,
+          }))
+        : []
+    );
+  } catch (e) {
+    logger.debug('Unable to retrieve Plex Home users', {
+      label: 'API',
+      errorMessage: e.message,
+      ip: req.ip,
+    });
+    return res.status(200).json([]);
+  }
+});
+
 authRoutes.post('/plex', async (req, res, next) => {
   const settings = getSettings();
   const userRepository = getRepository(User);
-  const body = req.body as { authToken?: string };
+  const body = req.body as {
+    authToken?: string;
+    homeUserId?: number;
+    pin?: string;
+  };
 
   if (!body.authToken) {
     return next({
@@ -97,22 +146,54 @@ authRoutes.post('/plex', async (req, res, next) => {
   }
   try {
     // First we need to use this auth token to get the user's email from plex.tv
-    const plextv = new PlexTvAPI(body.authToken);
-    const account = await plextv.getUser();
+    let authToken = body.authToken;
+    let plextv = new PlexTvAPI(authToken);
+    let account = await plextv.getUser();
+
+    // A Plex Home profile was picked, so sign in as that member instead.
+    // This is how Plex Home managed accounts (which have no plex.tv login)
+    // sign in. Plex checks the profile's PIN.
+    if (body.homeUserId && Number(body.homeUserId) !== account.id) {
+      try {
+        authToken = await plextv.switchHomeUser(
+          Number(body.homeUserId),
+          body.pin
+        );
+      } catch (e) {
+        logger.warn('Failed to switch to Plex Home user', {
+          label: 'API',
+          ip: req.ip,
+          plexId: body.homeUserId,
+          errorMessage: e.message,
+        });
+        return next({
+          status: 403,
+          message: ApiErrorCode.InvalidCredentials,
+        });
+      }
+      plextv = new PlexTvAPI(authToken);
+      account = await plextv.getUser();
+    }
+
+    // Plex Home managed accounts have no email or username
+    const accountEmail = account.email || account.username || account.title;
+    const accountUsername = account.username || account.title;
 
     // Next let's see if the user already exists
-    let user = await userRepository
+    const userQuery = userRepository
       .createQueryBuilder('user')
-      .where('user.plexId = :id', { id: account.id })
-      .orWhere('user.email = :email', {
+      .where('user.plexId = :id', { id: account.id });
+    if (account.email) {
+      userQuery.orWhere('user.email = :email', {
         email: account.email.toLowerCase(),
-      })
-      .getOne();
+      });
+    }
+    let user = await userQuery.getOne();
 
     if (!user && !(await userRepository.count())) {
       user = new User({
-        email: account.email,
-        plexUsername: account.username,
+        email: accountEmail,
+        plexUsername: accountUsername,
         plexId: account.id,
         plexToken: account.authToken,
         permissions: Permission.ADMIN,
@@ -148,7 +229,9 @@ authRoutes.post('/plex', async (req, res, next) => {
 
       if (
         account.id === mainUser.plexId ||
-        (account.email === mainUser.email && !mainUser.plexId) ||
+        (account.email &&
+          account.email === mainUser.email &&
+          !mainUser.plexId) ||
         (await mainPlexTv.checkUserAccess(account.id))
       ) {
         if (user) {
@@ -166,11 +249,13 @@ authRoutes.post('/plex', async (req, res, next) => {
             );
           }
 
-          user.plexToken = body.authToken;
+          user.plexToken = authToken;
           user.plexId = account.id;
           user.avatar = account.thumb;
-          user.email = account.email;
-          user.plexUsername = account.username;
+          if (account.email) {
+            user.email = account.email;
+          }
+          user.plexUsername = accountUsername;
           user.userType = UserType.PLEX;
 
           await userRepository.save(user);
@@ -201,8 +286,8 @@ authRoutes.post('/plex', async (req, res, next) => {
             }
           );
           user = new User({
-            email: account.email,
-            plexUsername: account.username,
+            email: accountEmail,
+            plexUsername: accountUsername,
             plexId: account.id,
             plexToken: account.authToken,
             permissions: settings.main.defaultPermissions,

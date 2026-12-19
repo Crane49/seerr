@@ -701,43 +701,54 @@ router.post(
       let refreshedUsers = 0;
       for (const rawUser of plexUsersResponse.MediaContainer.User) {
         const account = rawUser.$;
+        // Plex Home managed accounts have no email or plex.tv username
+        const isManagedUser = !account.email && account.home === '1';
 
+        if (!account.email && !isManagedUser) {
+          continue;
+        }
+
+        const plexUsername = account.username || account.title;
+        const query = userRepository
+          .createQueryBuilder('user')
+          .where('user.plexId = :id', { id: account.id });
         if (account.email) {
-          const user = await userRepository
-            .createQueryBuilder('user')
-            .where('user.plexId = :id', { id: account.id })
-            .orWhere('user.email = :email', {
-              email: account.email.toLowerCase(),
-            })
-            .getOne();
+          query.orWhere('user.email = :email', {
+            email: account.email.toLowerCase(),
+          });
+        }
+        const user = await query.getOne();
 
-          if (user) {
-            // Update the user's avatar with their Plex thumbnail, in case it changed
-            user.avatar = account.thumb;
+        if (user) {
+          // Update the user's avatar with their Plex thumbnail, in case it changed
+          user.avatar = account.thumb;
+          if (account.email) {
             user.email = account.email;
-            user.plexUsername = account.username;
+          }
+          user.plexUsername = plexUsername;
 
-            // In case the user was previously a local account
-            if (user.userType === UserType.LOCAL) {
-              user.userType = UserType.PLEX;
-              user.plexId = parseInt(account.id);
-            }
-            await userRepository.save(user);
-            refreshedUsers += 1;
-          } else if (!body || body.plexIds.includes(account.id)) {
-            if (await mainPlexTv.checkUserAccess(parseInt(account.id))) {
-              const newUser = new User({
-                plexUsername: account.username,
-                email: account.email,
-                permissions: settings.main.defaultPermissions,
-                plexId: parseInt(account.id),
-                plexToken: '',
-                avatar: account.thumb,
-                userType: UserType.PLEX,
-              });
-              await userRepository.save(newUser);
-              createdUsers.push(newUser);
-            }
+          // In case the user was previously a local account
+          if (user.userType === UserType.LOCAL) {
+            user.userType = UserType.PLEX;
+            user.plexId = parseInt(account.id);
+          }
+          await userRepository.save(user);
+          refreshedUsers += 1;
+        } else if (!body || body.plexIds.includes(account.id)) {
+          if (await mainPlexTv.checkUserAccess(parseInt(account.id))) {
+            const newUser = new User({
+              plexUsername,
+              // Managed accounts have no email, so fall back to their name
+              // like we do for Jellyfin users
+              email: account.email || plexUsername,
+              permissions: settings.main.defaultPermissions,
+              plexId: parseInt(account.id),
+              plexToken: '',
+              avatar: account.thumb,
+              userType: UserType.PLEX,
+            });
+            await userRepository.save(newUser);
+            createdUsers.push(newUser);
           }
         }
       }
