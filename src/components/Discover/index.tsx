@@ -32,7 +32,15 @@ import type DiscoverSlider from '@server/entity/DiscoverSlider';
 import axios from 'axios';
 import { useEffect, useState } from 'react';
 import { useIntl } from 'react-intl';
-import useSWR from 'swr';
+import useSWR, { useSWRConfig } from 'swr';
+
+// How often the Discover page re-fetches requests and recently added media
+// while it is visible, so status changes show without a manual reload.
+const DISCOVER_REFRESH_INTERVAL = 10 * 1000;
+
+const isLiveDiscoverKey = (key: unknown) =>
+  typeof key === 'string' &&
+  (key.startsWith('/api/v1/request') || key.startsWith('/api/v1/media'));
 
 const messages = defineMessages('components.Discover', {
   discover: 'Discover',
@@ -63,6 +71,17 @@ const Discover = () => {
   } = useSWR<DiscoverSlider[]>('/api/v1/settings/discover');
   const [sliders, setSliders] = useState<Partial<DiscoverSlider>[]>([]);
   const [isEditing, setIsEditing] = useState(false);
+  const { mutate: globalMutate } = useSWRConfig();
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        globalMutate(isLiveDiscoverKey);
+      }
+    }, DISCOVER_REFRESH_INTERVAL);
+
+    return () => clearInterval(timer);
+  }, [globalMutate]);
 
   // We need to sync the state here so that we can modify the changes locally without commiting
   // anything to the server until the user decides to save the changes
