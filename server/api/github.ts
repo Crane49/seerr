@@ -2,6 +2,16 @@ import cacheManager from '@server/lib/cache';
 import logger from '@server/logger';
 import ExternalAPI from './externalapi';
 
+const DEFAULT_UPDATE_REPO = 'seerr-team/seerr';
+
+// Repository used for update checks. Builds published from a fork (for
+// example the Windows installer) set SEERR_UPDATE_REPO to "owner/repo".
+const UPDATE_REPO = /^[\w.-]+\/[\w.-]+$/.test(
+  process.env.SEERR_UPDATE_REPO ?? ''
+)
+  ? (process.env.SEERR_UPDATE_REPO as string)
+  : DEFAULT_UPDATE_REPO;
+
 interface GitHubRelease {
   url: string;
   assets_url: string;
@@ -83,7 +93,7 @@ class GithubAPI extends ExternalAPI {
   } = {}): Promise<GitHubRelease[]> {
     try {
       const data = await this.get<GitHubRelease[]>(
-        '/repos/seerr-team/seerr/releases',
+        `/repos/${UPDATE_REPO}/releases`,
         {
           params: {
             per_page: take,
@@ -110,7 +120,7 @@ class GithubAPI extends ExternalAPI {
   } = {}): Promise<GithubCommit[]> {
     try {
       const data = await this.get<GithubCommit[]>(
-        '/repos/seerr-team/seerr/commits',
+        `/repos/${UPDATE_REPO}/commits`,
         {
           params: {
             per_page: take,
