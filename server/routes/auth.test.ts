@@ -269,7 +269,7 @@ describe('POST /auth/plex', () => {
     // Seed gives both users the same plexId; keep admin uniquely matched.
     const userRepo = getRepository(User);
     const friend = await userRepo.findOneOrFail({
-      where: { email: 'friend@seerr.dev' },
+      where: { email: 'demo@seerr.dev' },
     });
     friend.plexId = 99;
     await userRepo.save(friend);
@@ -354,7 +354,7 @@ describe('POST /auth/plex/profile/select', () => {
 
     const userRepo = getRepository(User);
     const friend = await userRepo.findOneOrFail({
-      where: { email: 'friend@seerr.dev' },
+      where: { email: 'demo@seerr.dev' },
     });
     friend.plexId = 99;
     await userRepo.save(friend);

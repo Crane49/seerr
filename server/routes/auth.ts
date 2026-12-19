@@ -146,7 +146,9 @@ authRoutes.post('/plex', async (req, res, next) => {
       }
 
       // Return user directly, bypassing profile selection
-      await saveUserSession(req, user.id);
+      if (user) {
+        await saveUserSession(req, user.id);
+      }
       return res.status(200).json(user?.filter() ?? {});
     }
 
