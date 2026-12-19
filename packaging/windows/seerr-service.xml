@@ -1,0 +1,40 @@
+<!--
+  WinSW service definition for Seerr on Windows.
+  %BASE% is the folder that holds seerr-service.exe (the install folder).
+  Other %VAR% values are expanded from the system environment by WinSW.
+-->
+<service>
+  <id>Seerr</id>
+  <name>Seerr</name>
+  <description>Seerr media request manager for Plex, Jellyfin and Emby.</description>
+
+  <executable>%BASE%\node\node.exe</executable>
+  <arguments>"%BASE%\app\dist\index.js"</arguments>
+  <workingdirectory>%BASE%\app</workingdirectory>
+
+  <env name="NODE_ENV" value="production" />
+  <env name="CONFIG_DIRECTORY" value="%ProgramData%\Seerr" />
+  <env name="PORT" value="5055" />
+
+  <startmode>Automatic</startmode>
+  <delayedAutoStart>true</delayedAutoStart>
+  <stoptimeout>20 sec</stoptimeout>
+
+  <onfailure action="restart" delay="10 sec" />
+  <onfailure action="restart" delay="30 sec" />
+  <onfailure action="restart" delay="60 sec" />
+  <resetfailure>1 hour</resetfailure>
+
+  <!-- Run with the low-privilege built-in Local Service account.
+       The installer grants it write access to %ProgramData%\Seerr. -->
+  <serviceaccount>
+    <domain>NT AUTHORITY</domain>
+    <user>LocalService</user>
+  </serviceaccount>
+
+  <logpath>%ProgramData%\Seerr\logs\service</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>5</keepFiles>
+  </log>
+</service>

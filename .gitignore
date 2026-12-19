@@ -91,3 +91,8 @@ devenv.local.yaml
 
 # pre-commit
 .pre-commit-config.yaml
+
+# Windows installer build output
+packaging/windows/out/
+# Next.js telemetry setting written during CI-style builds
+/cache/

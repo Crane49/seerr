@@ -1,0 +1,66 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+name: Windows Installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version label for the installer (defaults to git describe)'
+        required: false
+  push:
+    tags:
+      - 'v*'
+  pull_request:
+    paths:
+      - 'packaging/windows/**'
+      - '.github/workflows/windows-installer.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Windows installer
+    runs-on: windows-2025
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Pnpm Setup
+        uses: pnpm/action-setup@v6.1.1
+
+      - name: Node Setup
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24.24.0
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --no-progress -y
+          }
+
+      - name: Build installer
+        shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          $params = @{}
+          if ($env:INPUT_VERSION) { $params.Version = $env:INPUT_VERSION }
+          ./packaging/windows/build.ps1 @params
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: seerr-windows-installer
+          path: packaging/windows/out/Seerr-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 30
