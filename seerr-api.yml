@@ -4449,6 +4449,35 @@ paths:
               required:
                 - email
                 - password
+  /auth/sign-in-link:
+    post:
+      summary: Sign in using a one-time sign-in link
+      description: Takes a `token` from a sign-in link created by an admin and signs that user in. Each link works once.
+      security: []
+      tags:
+        - auth
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                token:
+                  type: string
+              required:
+                - token
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          description: Malformed token
+        '401':
+          description: Link is invalid, already used or expired
   /auth/logout:
     post:
       summary: Sign out and clear session cookie
@@ -4899,6 +4928,36 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/User'
+        '404':
+          description: User not found
+  /user/{userId}/sign-in-link:
+    post:
+      summary: Create a one-time sign-in link for a user
+      description: |
+        Creates a one-time sign-in token for a non-admin user, valid for 7 days. Open `/login/link/{token}` to sign in as that user. Creating a new link replaces any unused one. Requires the `MANAGE_USERS` permission.
+      tags:
+        - users
+      parameters:
+        - in: path
+          name: userId
+          required: true
+          schema:
+            type: number
+      responses:
+        '201':
+          description: Sign-in link created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token:
+                    type: string
+                  expiresAt:
+                    type: string
+                    format: date-time
+        '403':
+          description: Sign-in links cannot be created for admin users
         '404':
           description: User not found
   /user/{userId}/requests:

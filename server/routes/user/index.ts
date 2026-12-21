@@ -25,6 +25,11 @@ import { isAuthenticated } from '@server/middleware/auth';
 import { getHostname } from '@server/utils/getHostname';
 import { normalizeJellyfinGuid } from '@server/utils/jellyfin';
 import { isOwnProfileOrAdmin } from '@server/utils/profileMiddleware';
+import {
+  SIGN_IN_LINK_TTL_DAYS,
+  createSignInToken,
+  hashSignInToken,
+} from '@server/utils/signInLink';
 import { Router } from 'express';
 import gravatarUrl from 'gravatar-url';
 import { findIndex, sortBy } from 'lodash';
@@ -617,6 +622,59 @@ router.put<{ id: string }>(
   }
 );
 
+// Creates a one-time sign-in link for a user, so family members without their
+// own Plex login (such as Plex Home managed profiles) can sign in on a device.
+// Creating a new link replaces any earlier unused link for that user.
+router.post<{ id: string }, { token: string; expiresAt: string }>(
+  '/:id/sign-in-link',
+  isAuthenticated(Permission.MANAGE_USERS),
+  async (req, res, next) => {
+    try {
+      const userRepository = getRepository(User);
+      const user = await userRepository.findOne({
+        where: { id: Number(req.params.id) },
+      });
+
+      if (!user) {
+        return next({ status: 404, message: 'User not found.' });
+      }
+
+      // Admin accounts must sign in with their own credentials.
+      if (user.id === 1 || user.hasPermission(Permission.ADMIN)) {
+        return next({
+          status: 403,
+          message: 'Sign-in links cannot be created for admin users.',
+        });
+      }
+
+      const token = createSignInToken();
+      const expiresAt = new Date(
+        Date.now() + SIGN_IN_LINK_TTL_DAYS * 24 * 60 * 60 * 1000
+      );
+
+      user.signInLinkHash = hashSignInToken(token);
+      user.signInLinkExpiresAt = expiresAt;
+      await userRepository.save(user);
+
+      logger.info('Created a sign-in link for user', {
+        label: 'API',
+        userId: user.id,
+        createdBy: req.user?.id,
+      });
+
+      return res
+        .status(201)
+        .json({ token, expiresAt: expiresAt.toISOString() });
+    } catch (e) {
+      logger.error('Something went wrong creating a sign-in link', {
+        label: 'API',
+        errorMessage: e.message,
+      });
+      return next({ status: 500, message: 'Unable to create sign-in link.' });
+    }
+  }
+);
+
 router.delete<{ id: string }>(
   '/:id',
   isAuthenticated(Permission.MANAGE_USERS),
@@ -841,7 +899,8 @@ router.post(
               email: proposedEmail,
               plexUsername: profileData.username || profileData.title,
               plexId: mainUser.plexId,
-              plexToken: mainUser.plexToken,
+              // Profiles share the owner's Plex login; never store its token
+              plexToken: null,
               permissions: settings.main.defaultPermissions,
               avatar: profileData.thumb,
               userType: UserType.PLEX_PROFILE,

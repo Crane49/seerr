@@ -10,6 +10,7 @@ import SensitiveInput from '@app/components/Common/SensitiveInput';
 import Table from '@app/components/Common/Table';
 import BulkEditModal from '@app/components/UserList/BulkEditModal';
 import PlexImportModal from '@app/components/UserList/PlexImportModal';
+import SignInLinkModal from '@app/components/UserList/SignInLinkModal';
 import useDebouncedState from '@app/hooks/useDebouncedState';
 import useSettings from '@app/hooks/useSettings';
 import useToasts from '@app/hooks/useToasts';
@@ -55,6 +56,7 @@ const messages = defineMessages('components.UserList', {
   role: 'Role',
   created: 'Joined',
   bulkedit: 'Bulk Edit',
+  signInLink: 'Sign-In Link',
   owner: 'Owner',
   admin: 'Admin',
   plexuser: 'Plex User',
@@ -172,6 +174,7 @@ const UserList = () => {
     isOpen: false,
   });
   const [showBulkEditModal, setShowBulkEditModal] = useState(false);
+  const [signInLinkUser, setSignInLinkUser] = useState<User>();
   const [selectedUsers, setSelectedUsers] = useState<number[]>([]);
 
   useEffect(() => {
@@ -373,6 +376,12 @@ const UserList = () => {
   return (
     <>
       <PageTitle title={intl.formatMessage(messages.users)} />
+      {signInLinkUser && (
+        <SignInLinkModal
+          user={signInLinkUser}
+          onClose={() => setSignInLinkUser(undefined)}
+        />
+      )}
       <Transition
         as="div"
         enter="transition-opacity duration-300"
@@ -935,7 +944,17 @@ const UserList = () => {
                 })}
               </Table.TD>
               <Table.TD alignText="right">
-                <div className="grid grid-cols-1 gap-1 sm:grid-cols-2 sm:gap-2">
+                <div className="grid grid-cols-1 gap-1 sm:grid-cols-3 sm:gap-2">
+                  <Button
+                    buttonType="primary"
+                    disabled={
+                      user.id === 1 ||
+                      hasPermission(Permission.ADMIN, user.permissions)
+                    }
+                    onClick={() => setSignInLinkUser(user)}
+                  >
+                    {intl.formatMessage(messages.signInLink)}
+                  </Button>
                   <Button
                     buttonType="warning"
                     disabled={user.id === 1 && currentUser?.id !== 1}
