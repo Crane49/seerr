@@ -1,5 +1,6 @@
 import logger from '@server/logger';
 import type { AxiosResponse } from 'axios';
+import type { HistoryItem, ReplaceFileResult } from './base';
 import ServarrBase from './base';
 
 export interface RadarrMovieOptions {
@@ -36,6 +37,7 @@ export interface RadarrMovie {
     relativePath?: string;
     path?: string;
     size: number;
+    quality?: { quality?: { name?: string } };
     dateAdded: string;
     sceneName?: string;
     releaseGroup?: string;
@@ -319,6 +321,31 @@ class RadarrAPI extends ServarrBase<{ movieId: number }> {
       throw e;
     }
   };
+
+  public async replaceMovieFile(
+    movieId: number,
+    fileId: number
+  ): Promise<ReplaceFileResult> {
+    return this.replaceFile({
+      fileId,
+      getHistory: async () =>
+        (
+          await this.axios.get<HistoryItem[]>('/history/movie', {
+            params: { movieId },
+          })
+        ).data,
+      deleteFile: async () => {
+        await this.axios.delete(`/moviefile/${fileId}`);
+      },
+      monitor: async () => {
+        await this.axios.put('/movie/editor', {
+          movieIds: [movieId],
+          monitored: true,
+        });
+      },
+      search: () => this.runCommand('MoviesSearch', { movieIds: [movieId] }),
+    });
+  }
 
   public clearCache = ({
     tmdbId,

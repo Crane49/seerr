@@ -7,6 +7,7 @@ import PageTitle from '@app/components/Common/PageTitle';
 import IssueComment from '@app/components/IssueDetails/IssueComment';
 import IssueDescription from '@app/components/IssueDetails/IssueDescription';
 import { issueOptions } from '@app/components/IssueModal/constants';
+import ReplaceFileModal from '@app/components/ReplaceFileModal';
 import useDeepLinks from '@app/hooks/useDeepLinks';
 import useSettings from '@app/hooks/useSettings';
 import useToasts from '@app/hooks/useToasts';
@@ -48,6 +49,8 @@ const messages = defineMessages('components.IssueDetails', {
   issuepagetitle: 'Issue',
   playonplex: 'Play on {mediaServerName}',
   play4konplex: 'Play in 4K on {mediaServerName}',
+  replacefile: 'Replace File',
+  replacefile4k: 'Replace 4K File',
   openinarr: 'Open in {arr}',
   openin4karr: 'Open in 4K {arr}',
   toasteditdescriptionsuccess: 'Issue description edited successfully!',
@@ -82,6 +85,8 @@ const IssueDetails = () => {
   const router = useRouter();
   const intl = useIntl();
   const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [showReplaceModal, setShowReplaceModal] = useState(false);
+  const [replace4k, setReplace4k] = useState(false);
   const { user: currentUser, hasPermission } = useUser();
   const { data: issueData, mutate: revalidateIssue } = useSWR<Issue>(
     `/api/v1/issue/${router.query.issueId}`
@@ -175,6 +180,32 @@ const IssueDetails = () => {
     }
   };
 
+  const replaceButtons = hasPermission(Permission.MANAGE_REQUESTS) && (
+    <>
+      {[false, true].map(
+        (is4k) =>
+          issueData.media[is4k ? 'serviceUrl4k' : 'serviceUrl'] && (
+            <Button
+              key={is4k ? 'replace-4k' : 'replace'}
+              buttonType="danger"
+              className="w-full"
+              onClick={() => {
+                setReplace4k(is4k);
+                setShowReplaceModal(true);
+              }}
+            >
+              <ArrowPathIcon />
+              <span>
+                {intl.formatMessage(
+                  is4k ? messages.replacefile4k : messages.replacefile
+                )}
+              </span>
+            </Button>
+          )
+      )}
+    </>
+  );
+
   const title = isMovie(data) ? data.title : data.name;
   const releaseYear = isMovie(data) ? data.releaseDate : data.firstAirDate;
 
@@ -206,6 +237,19 @@ const IssueDetails = () => {
           {intl.formatMessage(messages.deleteissueconfirm)}
         </Modal>
       </Transition>
+      <ReplaceFileModal
+        show={showReplaceModal}
+        mediaId={issueData.media.id}
+        mediaType={issueData.media.mediaType}
+        is4k={replace4k}
+        seasonNumber={issueData.problemSeason || undefined}
+        episodeNumber={issueData.problemEpisode || undefined}
+        onCancel={() => setShowReplaceModal(false)}
+        onComplete={() => {
+          setShowReplaceModal(false);
+          revalidateIssue();
+        }}
+      />
       {data.backdropPath && (
         <div className="media-page-bg-image">
           <CachedImage
@@ -467,6 +511,7 @@ const IssueDetails = () => {
                     </span>
                   </Button>
                 )}
+              {replaceButtons}
             </div>
           </div>
           <div className="mt-6">
@@ -732,6 +777,7 @@ const IssueDetails = () => {
                   </span>
                 </Button>
               )}
+            {replaceButtons}
           </div>
         </div>
       </div>

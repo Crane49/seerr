@@ -20,3 +20,22 @@ export interface MediaWatchDataResponse {
     playCount30Days: number;
   };
 }
+
+export interface MediaFile {
+  id: number;
+  name: string;
+  size: number;
+  quality?: string;
+  /** Only set for series. A single file can contain several episodes. */
+  seasonNumber?: number;
+  episodes?: { episodeNumber: number; title: string }[];
+}
+
+export interface MediaFilesResponse {
+  files: MediaFile[];
+}
+
+export interface ReplaceMediaFileResponse {
+  releaseBlocked: boolean;
+  searchStarted: boolean;
+}
