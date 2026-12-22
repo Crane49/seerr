@@ -14,8 +14,10 @@ import { useIntl } from 'react-intl';
 import useSWR from 'swr';
 
 const messages = defineMessages('components.ReplaceFileModal', {
-  replacefile: 'Replace File',
-  replacefile4k: 'Replace 4K File',
+  replacemovie: 'Replace Movie',
+  replacemovie4k: 'Replace 4K Movie',
+  replaceepisode: 'Replace an Episode',
+  replaceepisode4k: 'Replace a 4K Episode',
   replacing: 'Replacing…',
   description:
     'This deletes the file, blocks the release it came from, and searches {arr} for a new one. It will be unavailable until a new release is found and downloaded.',
@@ -37,6 +39,15 @@ const messages = defineMessages('components.ReplaceFileModal', {
   searchfailed:
     'File deleted, but the search could not be started. Search for it in {arr}.',
 });
+
+/** The name of this action, for the buttons that open the modal. */
+export const getReplaceLabel = (mediaType: 'movie' | 'tv', is4k = false) => {
+  if (mediaType === 'movie') {
+    return is4k ? messages.replacemovie4k : messages.replacemovie;
+  }
+
+  return is4k ? messages.replaceepisode4k : messages.replaceepisode;
+};
 
 interface ReplaceFileModalProps {
   show: boolean;
@@ -122,16 +133,14 @@ const ReplaceFileForm = ({
 
   return (
     <Modal
-      title={intl.formatMessage(
-        is4k ? messages.replacefile4k : messages.replacefile
-      )}
+      title={intl.formatMessage(getReplaceLabel(mediaType, is4k))}
       loading={!data && !error}
       backgroundClickable={!isReplacing}
       onCancel={onCancel}
       cancelButtonProps={{ disabled: isReplacing }}
       onOk={() => replaceFile()}
       okText={intl.formatMessage(
-        isReplacing ? messages.replacing : messages.replacefile
+        isReplacing ? messages.replacing : getReplaceLabel(mediaType, is4k)
       )}
       okButtonType="danger"
       okDisabled={!selectedFile || isReplacing}
