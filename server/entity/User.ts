@@ -48,6 +48,8 @@ export class User {
     'mainPlexUserId',
     'password',
     'resetPasswordGuid',
+    'signInLinkHash',
+    'signInLinkExpiresAt',
     'jellyfinDeviceId',
     'jellyfinAuthToken',
     'plexToken',
@@ -92,6 +94,13 @@ export class User {
 
   @DbAwareColumn({ type: 'datetime', nullable: true })
   public recoveryLinkExpirationDate?: Date | null;
+
+  // SHA-256 of a one-time sign-in link token created by an admin.
+  @Column({ type: 'varchar', nullable: true, select: false })
+  public signInLinkHash?: string | null;
+
+  @DbAwareColumn({ type: 'datetime', nullable: true })
+  public signInLinkExpiresAt?: Date | null;
 
   @Column({ type: 'integer', default: UserType.PLEX })
   public userType: UserType;

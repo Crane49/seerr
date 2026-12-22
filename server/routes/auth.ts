@@ -14,9 +14,11 @@ import { checkAvatarChanged } from '@server/routes/avatarproxy';
 import { ApiError } from '@server/types/error';
 import { getAppVersion } from '@server/utils/appVersion';
 import { getHostname } from '@server/utils/getHostname';
+import { hashSignInToken, isValidSignInToken } from '@server/utils/signInLink';
 import axios from 'axios';
 import type { Request } from 'express';
 import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
 import net from 'net';
 import validator from 'validator';
 import { z } from 'zod';
@@ -363,7 +365,8 @@ authRoutes.post('/plex', async (req, res, next) => {
             existingProfileUser.plexId === user.plexId ||
             existingProfileUser.userType === UserType.PLEX_PROFILE
           ) {
-            existingProfileUser.plexToken = user.plexToken;
+            // Profiles must not carry the owner's Plex token
+            existingProfileUser.plexToken = null;
             existingProfileUser.avatar = profile.thumb;
             existingProfileUser.plexUsername =
               profile.username || profile.title;
@@ -412,6 +415,70 @@ authRoutes.post('/plex', async (req, res, next) => {
     });
   }
 });
+
+// Signs a user in with a one-time link created by an admin.
+authRoutes.post<never, unknown, { token?: string }>(
+  '/sign-in-link',
+  rateLimit({ windowMs: 60 * 1000, max: 20 }),
+  async (req, res, next) => {
+    const token = req.body?.token;
+
+    if (!isValidSignInToken(token)) {
+      return next({ status: 400, message: 'Invalid sign-in link.' });
+    }
+
+    try {
+      const userRepository = getRepository(User);
+      const user = await userRepository
+        .createQueryBuilder('user')
+        .where('user.signInLinkHash = :hash', { hash: hashSignInToken(token) })
+        .getOne();
+
+      if (!user) {
+        return next({
+          status: 401,
+          message: 'This sign-in link is invalid or has already been used.',
+        });
+      }
+
+      const expired =
+        !user.signInLinkExpiresAt ||
+        new Date(user.signInLinkExpiresAt).getTime() < Date.now();
+
+      // Links work once, so clear it whether or not it is still valid.
+      user.signInLinkHash = null;
+      user.signInLinkExpiresAt = null;
+      await userRepository.save(user);
+
+      if (expired) {
+        return next({ status: 401, message: 'This sign-in link has expired.' });
+      }
+
+      if (user.id === 1 || user.hasPermission(Permission.ADMIN)) {
+        return next({
+          status: 403,
+          message: 'Admin users cannot sign in with a link.',
+        });
+      }
+
+      await saveUserSession(req, user.id);
+
+      logger.info('User signed in with a sign-in link', {
+        label: 'Auth',
+        userId: user.id,
+        ip: req.ip,
+      });
+
+      return res.status(200).json(user.filter());
+    } catch (e) {
+      logger.error('Something went wrong signing in with a link', {
+        label: 'Auth',
+        errorMessage: e.message,
+      });
+      return next({ status: 500, message: 'Unable to sign in.' });
+    }
+  }
+);
 
 authRoutes.post('/plex/profile/select', async (req, res, next) => {
   const settings = getSettings();
@@ -622,7 +689,7 @@ authRoutes.post('/plex/profile/select', async (req, res, next) => {
         }
 
         profileUser = existingEmailUser;
-        profileUser.plexToken = authToken;
+        profileUser.plexToken = null;
         profileUser.avatar = selectedProfile.thumb;
         profileUser.plexUsername =
           selectedProfile.username || selectedProfile.title;
@@ -642,7 +709,7 @@ authRoutes.post('/plex/profile/select', async (req, res, next) => {
         email: proposedEmail,
         plexUsername: selectedProfile.username || selectedProfile.title,
         plexId: mainUser.plexId,
-        plexToken: authToken,
+        plexToken: null,
         permissions: settings.main.defaultPermissions,
         avatar: selectedProfile.thumb,
         userType: UserType.PLEX_PROFILE,
@@ -685,7 +752,7 @@ authRoutes.post('/plex/profile/select', async (req, res, next) => {
     }
 
     // Otherwise update and use this profile
-    profileUser.plexToken = authToken;
+    profileUser.plexToken = null;
     profileUser.avatar = selectedProfile.thumb;
     profileUser.plexUsername =
       selectedProfile.username || selectedProfile.title;
