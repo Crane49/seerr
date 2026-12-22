@@ -1,5 +1,6 @@
 import logger from '@server/logger';
 import type { AxiosResponse } from 'axios';
+import type { HistoryItem, ReplaceFileResult } from './base';
 import ServarrBase from './base';
 
 export interface SonarrSeason {
@@ -28,6 +29,15 @@ interface EpisodeResult {
   absoluteEpisodeNumber: number;
   unverifiedSceneNumbering: boolean;
   id: number;
+}
+
+export interface EpisodeFile {
+  id: number;
+  seriesId: number;
+  seasonNumber: number;
+  relativePath?: string;
+  size: number;
+  quality?: { quality?: { name?: string } };
 }
 
 export interface SonarrSeries {
@@ -433,6 +443,42 @@ class SonarrAPI extends ServarrBase<{
       });
       throw new Error('Failed to get episodes', { cause: e });
     }
+  }
+
+  public async getEpisodeFiles(seriesId: number): Promise<EpisodeFile[]> {
+    try {
+      const response = await this.axios.get<EpisodeFile[]>('/episodefile', {
+        params: { seriesId },
+      });
+      return response.data;
+    } catch (e) {
+      throw new Error(
+        `[Sonarr] Failed to retrieve episode files: ${e.message}`,
+        { cause: e }
+      );
+    }
+  }
+
+  /** A file can hold several episodes, so all of them are searched for. */
+  public async replaceEpisodeFile(
+    seriesId: number,
+    fileId: number,
+    episodeIds: number[]
+  ): Promise<ReplaceFileResult> {
+    return this.replaceFile({
+      fileId,
+      getHistory: async () =>
+        (
+          await this.axios.get<HistoryItem[]>('/history/series', {
+            params: { seriesId },
+          })
+        ).data,
+      deleteFile: async () => {
+        await this.axios.delete(`/episodefile/${fileId}`);
+      },
+      monitor: () => this.monitorEpisodes(episodeIds),
+      search: () => this.runCommand('EpisodeSearch', { episodeIds }),
+    });
   }
 
   public async monitorEpisodes(episodeIds: number[]): Promise<void> {

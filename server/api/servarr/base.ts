@@ -2,6 +2,7 @@ import ExternalAPI from '@server/api/externalapi';
 import type { AvailableCacheIds } from '@server/lib/cache';
 import cacheManager from '@server/lib/cache';
 import { getSettings, type DVRSettings } from '@server/lib/settings';
+import logger from '@server/logger';
 
 export interface SystemStatus {
   version: string;
@@ -67,6 +68,20 @@ interface QueueItem {
 export interface Tag {
   id: number;
   label: string;
+}
+
+export interface HistoryItem {
+  id: number;
+  date: string;
+  eventType: string;
+  downloadId?: string;
+  data?: Record<string, string | undefined>;
+}
+
+export interface ReplaceFileResult {
+  /** The release was marked as failed, so it will not be grabbed again. */
+  releaseBlocked: boolean;
+  searchStarted: boolean;
 }
 
 interface QueueResponse<QueueItemAppendT> {
@@ -231,6 +246,87 @@ class ServarrBase<QueueItemAppendT> extends ExternalAPI {
 
   async refreshMonitoredDownloads(): Promise<void> {
     await this.runCommand('RefreshMonitoredDownloads', {});
+  }
+
+  /**
+   * Finds the grab that produced a file, by following its import event back
+   * through the shared download ID. Returns undefined rather than guessing, as
+   * a wrong match would block a release that has nothing wrong with it.
+   */
+  protected findGrabForFile(
+    history: HistoryItem[],
+    fileId: number
+  ): HistoryItem | undefined {
+    const downloadId = history.find(
+      (item) =>
+        item.eventType === 'downloadFolderImported' &&
+        item.data?.fileId === String(fileId)
+    )?.downloadId;
+
+    if (!downloadId) {
+      return undefined;
+    }
+
+    return history.find(
+      (item) => item.eventType === 'grabbed' && item.downloadId === downloadId
+    );
+  }
+
+  /**
+   * Deletes a file, blocks the release it came from and searches again.
+   *
+   * Only a failed delete throws. Once the file is gone the remaining steps are
+   * each attempted and reported, so one failing doesn't prevent the others.
+   */
+  protected async replaceFile({
+    fileId,
+    getHistory,
+    deleteFile,
+    monitor,
+    search,
+  }: {
+    fileId: number;
+    getHistory: () => Promise<HistoryItem[]>;
+    deleteFile: () => Promise<void>;
+    monitor: () => Promise<void>;
+    search: () => Promise<void>;
+  }): Promise<ReplaceFileResult> {
+    const attempt = async (step: string, action: () => Promise<unknown>) => {
+      try {
+        await action();
+        return true;
+      } catch (e) {
+        logger.warn(`Failed to ${step} while replacing a file`, {
+          label: `${this.apiName} API`,
+          errorMessage: e.message,
+          fileId,
+        });
+        return false;
+      }
+    };
+
+    let grab: HistoryItem | undefined;
+    await attempt('read history', async () => {
+      grab = this.findGrabForFile(await getHistory(), fileId);
+    });
+
+    await deleteFile();
+
+    // Deleting can unmonitor the title, depending on the *arr settings
+    await attempt('monitor', monitor);
+
+    const grabId = grab?.id;
+    const releaseBlocked =
+      grabId !== undefined &&
+      (await attempt('block the release', () =>
+        this.axios.post(`/history/failed/${grabId}`)
+      ));
+
+    // Blocking only triggers a search if the user has that enabled in *arr,
+    // and *arr ignores a duplicate of a command that is already queued
+    const searchStarted = await attempt('search', search);
+
+    return { releaseBlocked, searchStarted };
   }
 
   protected async runCommand(

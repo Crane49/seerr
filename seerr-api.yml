@@ -7712,6 +7712,103 @@ paths:
       responses:
         '204':
           description: Successfully removed media item
+  /media/{mediaId}/files:
+    get:
+      summary: List media files
+      description: Lists the files that Radarr/Sonarr has for a media item. The `MANAGE_REQUESTS` permission is required to perform this action.
+      tags:
+        - media
+      parameters:
+        - in: path
+          name: mediaId
+          description: Media ID
+          required: true
+          example: '1'
+          schema:
+            type: string
+        - in: query
+          name: is4k
+          description: Whether to use the 4K service instance (true) or regular service instance (false)
+          required: false
+          example: false
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: Returned files
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  files:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: number
+                        name:
+                          type: string
+                        size:
+                          type: number
+                        quality:
+                          type: string
+                        seasonNumber:
+                          type: number
+                        episodes:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              episodeNumber:
+                                type: number
+                              title:
+                                type: string
+  /media/{mediaId}/replace:
+    post:
+      summary: Replace a media file
+      description: Deletes a file from Radarr/Sonarr, blocks the release it came from and searches for a new one. The `MANAGE_REQUESTS` permission is required to perform this action.
+      tags:
+        - media
+      parameters:
+        - in: path
+          name: mediaId
+          description: Media ID
+          required: true
+          example: '1'
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - fileId
+              properties:
+                fileId:
+                  type: number
+                  example: 1
+                is4k:
+                  type: boolean
+                  example: false
+      responses:
+        '200':
+          description: The file was deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  releaseBlocked:
+                    type: boolean
+                    description: False if the original release could not be found in the history
+                  searchStarted:
+                    type: boolean
+        '404':
+          description: The media item or file does not exist
   /media/{mediaId}/{status}:
     post:
       summary: Update media status

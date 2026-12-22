@@ -6,6 +6,7 @@ import SlideOver from '@app/components/Common/SlideOver';
 import Tooltip from '@app/components/Common/Tooltip';
 import DownloadBlock from '@app/components/DownloadBlock';
 import IssueBlock from '@app/components/IssueBlock';
+import ReplaceFileModal from '@app/components/ReplaceFileModal';
 import RequestBlock from '@app/components/RequestBlock';
 import useSettings from '@app/hooks/useSettings';
 import useToasts from '@app/hooks/useToasts';
@@ -14,6 +15,7 @@ import globalMessages from '@app/i18n/globalMessages';
 import defineMessages from '@app/utils/defineMessages';
 import { Bars4Icon, ServerIcon } from '@heroicons/react/24/outline';
 import {
+  ArrowPathIcon,
   CheckCircleIcon,
   DocumentMinusIcon,
   TrashIcon,
@@ -32,6 +34,7 @@ import type { MovieDetails } from '@server/models/Movie';
 import type { TvDetails } from '@server/models/Tv';
 import axios from 'axios';
 import Link from 'next/link';
+import { useState } from 'react';
 import { useIntl } from 'react-intl';
 import useSWR from 'swr';
 
@@ -62,6 +65,8 @@ const messages = defineMessages('components.ManageSlideOver', {
   manageModalRemoveMediaWarning:
     '* This will irreversibly remove this {mediaType} from {arr}, including all files.',
   openarr: 'Open in {arr}',
+  replacefile: 'Replace File',
+  replacefile4k: 'Replace 4K File',
   removearr: 'Remove from {arr}',
   openarr4k: 'Open in 4K {arr}',
   removearr4k: 'Remove from 4K {arr}',
@@ -114,6 +119,8 @@ const ManageSlideOver = ({
   const intl = useIntl();
   const { addToast } = useToasts();
   const settings = useSettings();
+  const [showReplaceModal, setShowReplaceModal] = useState(false);
+  const [replace4k, setReplace4k] = useState(false);
   const { data: watchData } = useSWR<MediaWatchDataResponse>(
     settings.currentSettings.mediaServerType === MediaServerType.PLEX &&
       data.mediaInfo &&
@@ -245,6 +252,24 @@ const ManageSlideOver = ({
     );
   };
 
+  const replaceButton = (is4k: boolean) => (
+    <Button
+      buttonType="danger"
+      className="w-full"
+      onClick={() => {
+        setReplace4k(is4k);
+        setShowReplaceModal(true);
+      }}
+    >
+      <ArrowPathIcon />
+      <span>
+        {intl.formatMessage(
+          is4k ? messages.replacefile4k : messages.replacefile
+        )}
+      </span>
+    </Button>
+  );
+
   return (
     <SlideOver
       show={show}
@@ -256,6 +281,19 @@ const ManageSlideOver = ({
       onClose={() => onClose()}
       subText={isMovie(data) ? data.title : data.name}
     >
+      {data.mediaInfo && (
+        <ReplaceFileModal
+          show={showReplaceModal}
+          mediaId={data.mediaInfo.id}
+          mediaType={mediaType}
+          is4k={replace4k}
+          onCancel={() => setShowReplaceModal(false)}
+          onComplete={() => {
+            setShowReplaceModal(false);
+            revalidate();
+          }}
+        />
+      )}
       <div className="space-y-6">
         {((data?.mediaInfo?.downloadStatus ?? []).length > 0 ||
           (data?.mediaInfo?.downloadStatus4k ?? []).length > 0) && (
@@ -476,6 +514,8 @@ const ManageSlideOver = ({
                   </a>
                 )}
 
+                {data.mediaInfo?.serviceUrl && replaceButton(false)}
+
                 {hasPermission(Permission.ADMIN) &&
                   data?.mediaInfo?.serviceUrl &&
                   isDefaultService() && (
@@ -637,6 +677,7 @@ const ManageSlideOver = ({
                         </span>
                       </Button>
                     </a>
+                    {replaceButton(true)}
                     {isDefault4kService() && (
                       <div>
                         <ConfirmButton

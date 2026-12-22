@@ -1,4 +1,5 @@
-import RadarrAPI from '@server/api/servarr/radarr';
+import type { ReplaceFileResult } from '@server/api/servarr/base';
+import RadarrAPI, { type RadarrMovie } from '@server/api/servarr/radarr';
 import SonarrAPI from '@server/api/servarr/sonarr';
 import TautulliAPI from '@server/api/tautulli';
 import TheMovieDb from '@server/api/themoviedb';
@@ -8,10 +9,14 @@ import Media from '@server/entity/Media';
 import Season from '@server/entity/Season';
 import { User } from '@server/entity/User';
 import type {
+  MediaFile,
+  MediaFilesResponse,
   MediaResultsResponse,
   MediaWatchDataResponse,
+  ReplaceMediaFileResponse,
 } from '@server/interfaces/api/mediaInterfaces';
 import { Permission } from '@server/lib/permissions';
+import type { RadarrSettings, SonarrSettings } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import { isAuthenticated } from '@server/middleware/auth';
@@ -20,6 +25,130 @@ import type { FindOneOptions } from 'typeorm';
 import { EntityNotFoundError, In, IsNull, Not } from 'typeorm';
 
 const mediaRoutes = Router();
+
+const findServiceSettings = (
+  media: Media,
+  is4k: boolean
+): RadarrSettings | SonarrSettings | undefined => {
+  const settings = getSettings();
+  const servers: (RadarrSettings | SonarrSettings)[] =
+    media.mediaType === MediaType.MOVIE ? settings.radarr : settings.sonarr;
+  const defaultServer = servers.find(
+    (server) => server.isDefault && server.is4k === is4k
+  );
+  const specificServiceId = is4k ? media.serviceId4k : media.serviceId;
+
+  if (
+    specificServiceId != null &&
+    specificServiceId >= 0 &&
+    defaultServer?.id !== specificServiceId
+  ) {
+    return servers.find((server) => server.id === specificServiceId);
+  }
+
+  return defaultServer;
+};
+
+const findTvdbId = async (media: Media): Promise<number> => {
+  const tmdb = new TheMovieDb();
+  const series = await tmdb.getTvShow({ tvId: media.tmdbId });
+  const tvdbId = series.external_ids.tvdb_id ?? media.tvdbId;
+
+  if (!tvdbId) {
+    throw new Error('TVDB ID not found');
+  }
+
+  return tvdbId;
+};
+
+interface ReplaceableFiles {
+  files: MediaFile[];
+  replace: (fileId: number) => Promise<ReplaceFileResult>;
+}
+
+const getReplaceableFiles = async (
+  media: Media,
+  serviceSettings: RadarrSettings | SonarrSettings
+): Promise<ReplaceableFiles> => {
+  if (media.mediaType === MediaType.MOVIE) {
+    const radarr = new RadarrAPI({
+      apiKey: serviceSettings.apiKey,
+      url: RadarrAPI.buildUrl(serviceSettings, '/api/v3'),
+    });
+    const movie = (await radarr.getLibraryMoviesByTmdbId(media.tmdbId)).find(
+      (m) => m.tmdbId === media.tmdbId
+    );
+    const file = movie?.movieFile;
+
+    return {
+      files: file
+        ? [
+            {
+              id: file.id,
+              name: file.relativePath ?? movie.title,
+              size: file.size,
+              quality: file.quality?.quality?.name,
+            },
+          ]
+        : [],
+      replace: (fileId) =>
+        radarr.replaceMovieFile((movie as RadarrMovie).id, fileId),
+    };
+  }
+
+  const sonarr = new SonarrAPI({
+    apiKey: serviceSettings.apiKey,
+    url: SonarrAPI.buildUrl(serviceSettings, '/api/v3'),
+  });
+  const tvdbId = await findTvdbId(media);
+  const seriesId = (await sonarr.getLibrarySeriesByTvdbId(tvdbId)).find(
+    (s) => s.tvdbId === tvdbId
+  )?.id;
+
+  if (!seriesId) {
+    return {
+      files: [],
+      replace: () => Promise.reject(new Error('Series not found in Sonarr')),
+    };
+  }
+
+  const [episodeFiles, episodes] = await Promise.all([
+    sonarr.getEpisodeFiles(seriesId),
+    sonarr.getEpisodes(seriesId),
+  ]);
+  const episodesInFile = (fileId: number) =>
+    episodes
+      .filter((episode) => episode.episodeFileId === fileId)
+      .sort((a, b) => a.episodeNumber - b.episodeNumber);
+
+  return {
+    files: episodeFiles
+      .map((file) => ({
+        id: file.id,
+        name: file.relativePath ?? '',
+        size: file.size,
+        quality: file.quality?.quality?.name,
+        seasonNumber: file.seasonNumber,
+        episodes: episodesInFile(file.id).map(({ episodeNumber, title }) => ({
+          episodeNumber,
+          title,
+        })),
+      }))
+      // Without an episode there would be nothing to search for afterwards
+      .filter((file) => file.episodes.length > 0)
+      .sort(
+        (a, b) =>
+          a.seasonNumber - b.seasonNumber ||
+          a.episodes[0].episodeNumber - b.episodes[0].episodeNumber
+      ),
+    replace: (fileId) =>
+      sonarr.replaceEpisodeFile(
+        seriesId,
+        fileId,
+        episodesInFile(fileId).map((episode) => episode.id)
+      ),
+  };
+};
 
 mediaRoutes.get('/', async (req, res, next) => {
   const mediaRepository = getRepository(Media);
@@ -94,6 +223,129 @@ mediaRoutes.get('/', async (req, res, next) => {
     next({ status: 500, message: e.message });
   }
 });
+
+mediaRoutes.get<{ id: string }, MediaFilesResponse>(
+  '/:id/files',
+  isAuthenticated(Permission.MANAGE_REQUESTS),
+  async (req, res, next) => {
+    try {
+      const media = await getRepository(Media).findOneOrFail({
+        where: { id: Number(req.params.id) },
+      });
+      const serviceSettings = findServiceSettings(
+        media,
+        String(req.query.is4k) === 'true'
+      );
+
+      if (!serviceSettings) {
+        return next({ status: 409, message: 'No server configured.' });
+      }
+
+      const { files } = await getReplaceableFiles(media, serviceSettings);
+
+      return res.status(200).json({ files });
+    } catch (e) {
+      if (e instanceof EntityNotFoundError) {
+        return next({ status: 404, message: 'Media not found' });
+      }
+      logger.error('Something went wrong retrieving media files', {
+        label: 'Media',
+        mediaId: req.params.id,
+        errorMessage: e.message,
+      });
+      next({ status: 500, message: 'Failed to retrieve media files' });
+    }
+  }
+);
+
+// Must stay above /:id/:status, which would otherwise match this path
+mediaRoutes.post<
+  { id: string },
+  ReplaceMediaFileResponse,
+  { fileId: number; is4k?: boolean }
+>(
+  '/:id/replace',
+  isAuthenticated(Permission.MANAGE_REQUESTS),
+  async (req, res, next) => {
+    try {
+      const mediaRepository = getRepository(Media);
+      const media = await mediaRepository.findOneOrFail({
+        where: { id: Number(req.params.id) },
+      });
+      const is4k = req.body.is4k === true;
+      const serviceSettings = findServiceSettings(media, is4k);
+
+      if (!serviceSettings) {
+        return next({ status: 409, message: 'No server configured.' });
+      }
+
+      const { files, replace } = await getReplaceableFiles(
+        media,
+        serviceSettings
+      );
+      const file = files.find(({ id }) => id === req.body.fileId);
+
+      // Also stops a file belonging to another title from being deleted
+      if (!file) {
+        return next({ status: 404, message: 'File not found' });
+      }
+
+      const result = await replace(file.id);
+
+      logger.info('Replacing media file', {
+        label: 'Media',
+        mediaId: media.id,
+        userId: req.user?.id,
+        file: file.name,
+        ...result,
+      });
+
+      // The scanners never downgrade an available title, so it is done here.
+      // They will mark it as available again once the new file is imported.
+      const statusKey = is4k ? 'status4k' : 'status';
+      const downgrade = (entity: Media | Season, hasOtherFiles: boolean) => {
+        if (
+          entity[statusKey] === MediaStatus.AVAILABLE ||
+          entity[statusKey] === MediaStatus.PARTIALLY_AVAILABLE
+        ) {
+          entity[statusKey] = hasOtherFiles
+            ? MediaStatus.PARTIALLY_AVAILABLE
+            : MediaStatus.PROCESSING;
+        }
+      };
+      const otherFiles = files.filter(({ id }) => id !== file.id);
+      const season = media.seasons?.find(
+        ({ seasonNumber }) => seasonNumber === file.seasonNumber
+      );
+
+      if (season) {
+        downgrade(
+          season,
+          otherFiles.some(
+            ({ seasonNumber }) => seasonNumber === file.seasonNumber
+          )
+        );
+      }
+      // Specials don't count towards the availability of a series
+      if (file.seasonNumber !== 0) {
+        downgrade(media, otherFiles.length > 0);
+      }
+      await mediaRepository.save(media);
+
+      return res.status(200).json(result);
+    } catch (e) {
+      if (e instanceof EntityNotFoundError) {
+        return next({ status: 404, message: 'Media not found' });
+      }
+      logger.error('Something went wrong replacing media file', {
+        label: 'Media',
+        mediaId: req.params.id,
+        errorMessage: e.message,
+      });
+      next({ status: 500, message: 'Failed to replace media file' });
+    }
+  }
+);
 
 mediaRoutes.post<
   {
@@ -205,7 +457,6 @@ mediaRoutes.delete(
   isAuthenticated(Permission.MANAGE_REQUESTS),
   async (req, res, next) => {
     try {
-      const settings = getSettings();
       const mediaRepository = getRepository(Media);
       const media = await mediaRepository.findOneOrFail({
         where: { id: Number(req.params.id) },
@@ -214,33 +465,7 @@ mediaRoutes.delete(
       const is4k = String(req.query.is4k) === 'true';
       const isMovie = media.mediaType === MediaType.MOVIE;
 
-      let serviceSettings;
-      if (isMovie) {
-        serviceSettings = settings.radarr.find(
-          (radarr) => radarr.isDefault && radarr.is4k === is4k
-        );
-      } else {
-        serviceSettings = settings.sonarr.find(
-          (sonarr) => sonarr.isDefault && sonarr.is4k === is4k
-        );
-      }
-
-      const specificServiceId = is4k ? media.serviceId4k : media.serviceId;
-      if (
-        specificServiceId != null &&
-        specificServiceId >= 0 &&
-        serviceSettings?.id !== specificServiceId
-      ) {
-        if (isMovie) {
-          serviceSettings = settings.radarr.find(
-            (radarr) => radarr.id === specificServiceId
-          );
-        } else {
-          serviceSettings = settings.sonarr.find(
-            (sonarr) => sonarr.id === specificServiceId
-          );
-        }
-      }
+      const serviceSettings = findServiceSettings(media, is4k);
 
       if (!serviceSettings) {
         const arrName = `${is4k ? '4K ' : ''}${isMovie ? 'Radarr' : 'Sonarr'}`;
@@ -273,13 +498,7 @@ mediaRoutes.delete(
       if (isMovie) {
         await (service as RadarrAPI).removeMovie(media.tmdbId);
       } else {
-        const tmdb = new TheMovieDb();
-        const series = await tmdb.getTvShow({ tvId: media.tmdbId });
-        const tvdbId = series.external_ids.tvdb_id ?? media.tvdbId;
-        if (!tvdbId) {
-          throw new Error('TVDB ID not found');
-        }
-        await (service as SonarrAPI).removeSeries(tvdbId);
+        await (service as SonarrAPI).removeSeries(await findTvdbId(media));
 
         for (const season of media.seasons) {
           season[is4k ? 'status4k' : 'status'] = MediaStatus.DELETED;
