@@ -376,12 +376,23 @@ const UserList = () => {
   return (
     <>
       <PageTitle title={intl.formatMessage(messages.users)} />
-      {signInLinkUser && (
-        <SignInLinkModal
-          user={signInLinkUser}
-          onClose={() => setSignInLinkUser(undefined)}
-        />
-      )}
+      <Transition
+        as="div"
+        enter="transition-opacity duration-300"
+        enterFrom="opacity-0"
+        enterTo="opacity-100"
+        leave="transition-opacity duration-300"
+        leaveFrom="opacity-100"
+        leaveTo="opacity-0"
+        show={!!signInLinkUser}
+      >
+        {signInLinkUser && (
+          <SignInLinkModal
+            user={signInLinkUser}
+            onClose={() => setSignInLinkUser(undefined)}
+          />
+        )}
+      </Transition>
       <Transition
         as="div"
         enter="transition-opacity duration-300"
