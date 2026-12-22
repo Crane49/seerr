@@ -944,8 +944,9 @@ const UserList = () => {
                 })}
               </Table.TD>
               <Table.TD alignText="right">
-                <div className="grid grid-cols-1 gap-1 sm:grid-cols-3 sm:gap-2">
+                <div className="flex flex-col gap-1 sm:flex-row sm:justify-end sm:gap-2">
                   <Button
+                    className="whitespace-nowrap"
                     buttonType="primary"
                     disabled={
                       user.id === 1 ||
@@ -956,6 +957,7 @@ const UserList = () => {
                     {intl.formatMessage(messages.signInLink)}
                   </Button>
                   <Button
+                    className="whitespace-nowrap"
                     buttonType="warning"
                     disabled={user.id === 1 && currentUser?.id !== 1}
                     onClick={() =>
@@ -968,6 +970,7 @@ const UserList = () => {
                     {intl.formatMessage(globalMessages.edit)}
                   </Button>
                   <Button
+                    className="whitespace-nowrap"
                     buttonType="danger"
                     disabled={
                       user.id === 1 ||
