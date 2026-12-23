@@ -8,6 +8,8 @@ type ButtonWithDropdownProps = {
   text: React.ReactNode;
   dropdownIcon?: React.ReactNode;
   buttonType?: 'primary' | 'ghost';
+  /** Clicking anywhere on the button opens the dropdown */
+  opensDropdown?: boolean;
 } & (
   | ({ as?: 'button' } & ButtonHTMLAttributes<HTMLButtonElement>)
   | ({ as: 'a' } & AnchorHTMLAttributes<HTMLAnchorElement>)
@@ -19,6 +21,7 @@ const ButtonWithDropdown = ({
   dropdownIcon,
   className,
   buttonType = 'primary',
+  opensDropdown = false,
   ...props
 }: ButtonWithDropdownProps) => {
   const styleClasses = {
@@ -37,6 +40,31 @@ const ButtonWithDropdown = ({
         ' bg-indigo-600/80 border-indigo-500 hover:bg-indigo-600 hover:border-indigo-500 active:bg-indigo-700 active:border-indigo-700 focus:ring-blue';
       styleClasses.dropdownSideButtonClasses +=
         ' bg-indigo-600/80 border-indigo-500 hover:bg-indigo-600 active:bg-indigo-600 focus:ring-blue';
+  }
+
+  if (opensDropdown && children) {
+    return (
+      <Menu as="div" className="relative z-10 inline-flex">
+        <span className={`relative block ${className ?? ''}`}>
+          <MenuButton
+            type="button"
+            className="relative z-10 inline-flex h-full rounded-md text-sm font-medium leading-5 text-white hover:z-20 focus:z-20"
+          >
+            <span
+              className={`inline-flex items-center rounded-l-md px-4 py-2 transition duration-150 ease-in-out ${styleClasses.mainButtonClasses}`}
+            >
+              {text}
+            </span>
+            <span
+              className={`-ml-px inline-flex items-center rounded-r-md px-2 py-2 transition duration-150 ease-in-out ${styleClasses.dropdownSideButtonClasses}`}
+            >
+              {dropdownIcon ? dropdownIcon : <ChevronDownIcon />}
+            </span>
+          </MenuButton>
+          <Dropdown.Items dropdownType={buttonType}>{children}</Dropdown.Items>
+        </span>
+      </Menu>
+    );
   }
 
   const TriggerElement = props.as ?? 'button';
