@@ -43,7 +43,8 @@ const messages = defineMessages('components.RequestButton', {
 interface ButtonOption {
   id: string;
   text: string;
-  action: () => void;
+  /** Left out when the button only opens the dropdown */
+  action?: () => void;
   svg?: React.ReactNode;
 }
 
@@ -430,7 +431,25 @@ const RequestButton = ({
     });
   }
 
-  const [buttonOne, ...others] = buttons;
+  // When only 4K or 3D can be requested, keep the main button as "Request" and
+  // list the versions in the dropdown, so it looks the same for every title
+  const onlyOtherVersions = [
+    'request4k',
+    'request-more-4k',
+    'request3d',
+  ].includes(buttons[0]?.id);
+
+  const [buttonOne, ...others] = onlyOtherVersions
+    ? [
+        {
+          id: 'request-version',
+          text: intl.formatMessage(globalMessages.request),
+          action: undefined,
+          svg: <ArrowDownTrayIcon />,
+        },
+        ...buttons,
+      ]
+    : buttons;
 
   if (!buttonOne) {
     return null;
@@ -483,6 +502,7 @@ const RequestButton = ({
           </>
         }
         onClick={buttonOne.action}
+        opensDropdown={onlyOtherVersions}
         className="ml-2"
       >
         {others && others.length > 0
