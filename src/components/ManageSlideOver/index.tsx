@@ -6,7 +6,9 @@ import SlideOver from '@app/components/Common/SlideOver';
 import Tooltip from '@app/components/Common/Tooltip';
 import DownloadBlock from '@app/components/DownloadBlock';
 import IssueBlock from '@app/components/IssueBlock';
-import ReplaceFileModal from '@app/components/ReplaceFileModal';
+import ReplaceFileModal, {
+  getReplaceLabel,
+} from '@app/components/ReplaceFileModal';
 import RequestBlock from '@app/components/RequestBlock';
 import useSettings from '@app/hooks/useSettings';
 import useToasts from '@app/hooks/useToasts';
@@ -65,8 +67,6 @@ const messages = defineMessages('components.ManageSlideOver', {
   manageModalRemoveMediaWarning:
     '* This will irreversibly remove this {mediaType} from {arr}, including all files.',
   openarr: 'Open in {arr}',
-  replacefile: 'Replace File',
-  replacefile4k: 'Replace 4K File',
   removearr: 'Remove from {arr}',
   openarr4k: 'Open in 4K {arr}',
   removearr4k: 'Remove from 4K {arr}',
@@ -262,11 +262,7 @@ const ManageSlideOver = ({
       }}
     >
       <ArrowPathIcon />
-      <span>
-        {intl.formatMessage(
-          is4k ? messages.replacefile4k : messages.replacefile
-        )}
-      </span>
+      <span>{intl.formatMessage(getReplaceLabel(mediaType, is4k))}</span>
     </Button>
   );
 

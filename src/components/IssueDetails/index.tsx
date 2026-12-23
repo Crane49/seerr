@@ -7,7 +7,9 @@ import PageTitle from '@app/components/Common/PageTitle';
 import IssueComment from '@app/components/IssueDetails/IssueComment';
 import IssueDescription from '@app/components/IssueDetails/IssueDescription';
 import { issueOptions } from '@app/components/IssueModal/constants';
-import ReplaceFileModal from '@app/components/ReplaceFileModal';
+import ReplaceFileModal, {
+  getReplaceLabel,
+} from '@app/components/ReplaceFileModal';
 import useDeepLinks from '@app/hooks/useDeepLinks';
 import useSettings from '@app/hooks/useSettings';
 import useToasts from '@app/hooks/useToasts';
@@ -49,8 +51,6 @@ const messages = defineMessages('components.IssueDetails', {
   issuepagetitle: 'Issue',
   playonplex: 'Play on {mediaServerName}',
   play4konplex: 'Play in 4K on {mediaServerName}',
-  replacefile: 'Replace File',
-  replacefile4k: 'Replace 4K File',
   openinarr: 'Open in {arr}',
   openin4karr: 'Open in 4K {arr}',
   toasteditdescriptionsuccess: 'Issue description edited successfully!',
@@ -197,7 +197,7 @@ const IssueDetails = () => {
               <ArrowPathIcon />
               <span>
                 {intl.formatMessage(
-                  is4k ? messages.replacefile4k : messages.replacefile
+                  getReplaceLabel(issueData.media.mediaType, is4k)
                 )}
               </span>
             </Button>
