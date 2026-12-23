@@ -17,6 +17,7 @@ import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import { DbAwareColumn, resolveDbType } from '@server/utils/DbColumnHelper';
 import { getHostname } from '@server/utils/getHostname';
+import type { MediaVersion } from '@server/utils/mediaVersion';
 import {
   AfterLoad,
   Column,
@@ -140,6 +141,11 @@ class Media {
   @Index()
   public status4k: MediaStatus;
 
+  /** Movies only, like the other 3D columns. */
+  @Column({ type: 'int', default: MediaStatus.UNKNOWN })
+  @Index()
+  public status3d: MediaStatus;
+
   @OneToMany(() => MediaRequest, (request) => request.media, {
     cascade: ['insert', 'remove'],
   })
@@ -195,10 +201,16 @@ class Media {
   public serviceId4k?: number | null;
 
   @Column({ nullable: true, type: 'int' })
+  public serviceId3d?: number | null;
+
+  @Column({ nullable: true, type: 'int' })
   public externalServiceId?: number | null;
 
   @Column({ nullable: true, type: 'int' })
   public externalServiceId4k?: number | null;
+
+  @Column({ nullable: true, type: 'int' })
+  public externalServiceId3d?: number | null;
 
   @Column({ nullable: true, type: 'varchar' })
   public externalServiceSlug?: string | null;
@@ -207,10 +219,16 @@ class Media {
   public externalServiceSlug4k?: string | null;
 
   @Column({ nullable: true, type: 'varchar' })
+  public externalServiceSlug3d?: string | null;
+
+  @Column({ nullable: true, type: 'varchar' })
   public ratingKey?: string | null;
 
   @Column({ nullable: true, type: 'varchar' })
   public ratingKey4k?: string | null;
+
+  @Column({ nullable: true, type: 'varchar' })
+  public ratingKey3d?: string | null;
 
   @Column({
     type: 'text',
@@ -241,15 +259,19 @@ class Media {
 
   public serviceUrl?: string;
   public serviceUrl4k?: string;
+  public serviceUrl3d?: string;
   public hasActiveRequest?: boolean;
   public downloadStatus?: DownloadingItem[] = [];
   public downloadStatus4k?: DownloadingItem[] = [];
+  public downloadStatus3d?: DownloadingItem[] = [];
 
   public mediaUrl?: string;
   public mediaUrl4k?: string;
+  public mediaUrl3d?: string;
 
   public iOSPlexUrl?: string;
   public iOSPlexUrl4k?: string;
+  public iOSPlexUrl3d?: string;
 
   public tautulliUrl?: string;
   public tautulliUrl4k?: string;
@@ -288,22 +310,69 @@ class Media {
     ];
   }
 
-  public resetServiceData(is4k?: boolean): void {
-    if (is4k === undefined || !is4k) {
+  /**
+   * Hands a file or server back from the standard and 4K copies once it turns
+   * out to be 3D. Titles scanned before 3D was set up are recorded as one of
+   * those, which would keep them "available" on the strength of the 3D copy.
+   */
+  public releaseTo3d({
+    ratingKey,
+    serviceId,
+  }: {
+    ratingKey?: string;
+    serviceId?: number;
+  }): boolean {
+    let changed = false;
+
+    if (ratingKey && this.getPlexRatingKeys().includes(ratingKey)) {
+      this.plexRatingKeys = this.getPlexRatingKeys().filter(
+        (key) => key !== ratingKey
+      );
+      changed = true;
+    }
+
+    for (const version of ['', '4k'] as const) {
+      if (ratingKey && this[`ratingKey${version}`] === ratingKey) {
+        this[`ratingKey${version}`] = null;
+        changed = true;
+      }
+
+      if (
+        serviceId !== undefined &&
+        this[`serviceId${version}`] === serviceId
+      ) {
+        this[`serviceId${version}`] = null;
+        this[`externalServiceId${version}`] = null;
+        this[`externalServiceSlug${version}`] = null;
+        changed = true;
+      }
+    }
+
+    return changed;
+  }
+
+  public resetServiceData(version?: MediaVersion): void {
+    if (version === undefined || version === '') {
       this.serviceId = null;
       this.externalServiceId = null;
       this.externalServiceSlug = null;
       this.ratingKey = null;
       this.jellyfinMediaId = null;
     }
-    if (is4k === undefined || is4k) {
+    if (version === undefined || version === '4k') {
       this.serviceId4k = null;
       this.externalServiceId4k = null;
       this.externalServiceSlug4k = null;
       this.ratingKey4k = null;
       this.jellyfinMediaId4k = null;
     }
-    if (is4k === undefined) {
+    if (version === undefined || version === '3d') {
+      this.serviceId3d = null;
+      this.externalServiceId3d = null;
+      this.externalServiceSlug3d = null;
+      this.ratingKey3d = null;
+    }
+    if (version === undefined) {
       this.plexRatingKeys = null;
     }
   }
@@ -340,6 +409,16 @@ class Media {
         if (tautulliUrl) {
           this.tautulliUrl4k = `${tautulliUrl}/info?rating_key=${this.ratingKey4k}`;
         }
+      }
+
+      if (this.ratingKey3d) {
+        this.mediaUrl3d = `${
+          webAppUrl ? webAppUrl : 'https://app.plex.tv/desktop'
+        }#!/server/${machineId}/details?key=%2Flibrary%2Fmetadata%2F${
+          this.ratingKey3d
+        }`;
+
+        this.iOSPlexUrl3d = `plex://preplay/?metadataKey=%2Flibrary%2Fmetadata%2F${this.ratingKey3d}&server=${machineId}`;
       }
     } else {
       const pageName =
@@ -389,6 +468,21 @@ class Media {
             : RadarrAPI.buildUrl(
                 server,
                 `/movie/${this.externalServiceSlug4k}`
+              );
+        }
+      }
+
+      if (this.serviceId3d != null && this.externalServiceSlug3d != null) {
+        const server = getSettings().radarr.find(
+          (radarr) => radarr.id === this.serviceId3d
+        );
+
+        if (server) {
+          this.serviceUrl3d = server.externalUrl
+            ? `${server.externalUrl}/movie/${this.externalServiceSlug3d}`
+            : RadarrAPI.buildUrl(
+                server,
+                `/movie/${this.externalServiceSlug3d}`
               );
         }
       }
@@ -450,6 +544,13 @@ class Media {
         this.downloadStatus4k = downloadTracker.getMovieProgress(
           this.serviceId4k,
           this.externalServiceId4k
+        );
+      }
+
+      if (this.externalServiceId3d != null && this.serviceId3d != null) {
+        this.downloadStatus3d = downloadTracker.getMovieProgress(
+          this.serviceId3d,
+          this.externalServiceId3d
         );
       }
     }

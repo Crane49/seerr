@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import type { TestContext } from 'node:test';
 import { afterEach, before, beforeEach, describe, it, mock } from 'node:test';
 
+import RadarrAPI from '@server/api/servarr/radarr';
 import type { AddSeriesOptions } from '@server/api/servarr/sonarr';
 import SonarrAPI from '@server/api/servarr/sonarr';
 import TheMovieDb from '@server/api/themoviedb';
@@ -87,6 +89,7 @@ function fakeTmdbMovie(tmdbId: number): TmdbMovieDetails {
     original_language: 'en',
     keywords: { keywords: [] },
     external_ids: {},
+    release_date: '2009-12-18',
   } as unknown as TmdbMovieDetails;
 }
 
@@ -2722,5 +2725,138 @@ describe('DELETE /request/:requestId, orphaned season status reset', () => {
     const updated = await mediaRepo.findOneOrFail({ where: { id: media.id } });
     assert.strictEqual(updated.seasons[0].status, MediaStatus.UNKNOWN);
     assert.strictEqual(updated.seasons[0].status4k, MediaStatus.PROCESSING);
+  });
+});
+
+describe('3D requests', () => {
+  const servers = () =>
+    configureRadarr([
+      { id: 1, isDefault: true },
+      { id: 2, isDefault: true, is3d: true },
+    ]);
+
+  const body = { mediaType: MediaType.MOVIE, mediaId: 19995, is3d: true };
+
+  // Radarr itself is not under test
+  const withoutRadarr = (t: TestContext) =>
+    t.mock.method(
+      MediaRequestSubscriber.prototype,
+      'sendToRadarr',
+      async () => false
+    );
+
+  it('can be made for a movie that is available in 2D', async (t) => {
+    withoutRadarr(t);
+    servers();
+    await getRepository(Media).save(
+      new Media({
+        mediaType: MediaType.MOVIE,
+        tmdbId: body.mediaId,
+        status: MediaStatus.AVAILABLE,
+      })
+    );
+
+    const agent = await loginAs('admin@seerr.dev', 'test1234');
+    const res = await agent.post('/request').send({ ...body, serverId: 2 });
+
+    assert.strictEqual(res.status, 201);
+    assert.strictEqual(res.body.is3d, true);
+    assert.strictEqual(res.body.is4k, false);
+    assert.strictEqual(res.body.serverId, 2);
+
+    const media = await getRepository(Media).findOneOrFail({
+      where: { tmdbId: body.mediaId },
+    });
+    assert.strictEqual(media.status, MediaStatus.AVAILABLE);
+    assert.strictEqual(media.status3d, MediaStatus.PROCESSING);
+
+    const list = await agent.get('/request?filter=processing');
+    assert.strictEqual(list.body.results.length, 1);
+    const available = await agent.get('/request?filter=available');
+    assert.strictEqual(available.body.results.length, 0);
+  });
+
+  it('does not clash with a 2D request, but blocks a second 3D one', async (t) => {
+    withoutRadarr(t);
+    servers();
+    const agent = await loginAs('admin@seerr.dev', 'test1234');
+
+    const statuses = [];
+    for (const is3d of [false, true, true]) {
+      const res = await agent.post('/request').send({ ...body, is3d });
+      statuses.push(res.status);
+    }
+
+    assert.deepStrictEqual(statuses, [201, 201, 409]);
+  });
+
+  it('ignores a server that is not a 3D one', async (t) => {
+    withoutRadarr(t);
+    servers();
+    const agent = await loginAs('admin@seerr.dev', 'test1234');
+    const res = await agent.post('/request').send({ ...body, serverId: 1 });
+
+    assert.strictEqual(res.status, 201);
+    assert.ok(res.body.serverId == null);
+  });
+
+  it('needs its own permission', async (t) => {
+    withoutRadarr(t);
+    servers();
+    const userRepository = getRepository(User);
+    const user = await userRepository.findOneOrFail({
+      where: { email: 'demo@seerr.dev' },
+    });
+    user.permissions = Permission.REQUEST;
+    await userRepository.save(user);
+    const agent = await loginAs('demo@seerr.dev', 'test1234');
+
+    assert.strictEqual((await agent.post('/request').send(body)).status, 403);
+
+    user.permissions = Permission.REQUEST_3D;
+    await userRepository.save(user);
+
+    assert.strictEqual((await agent.post('/request').send(body)).status, 201);
+  });
+
+  it('is refused for a series', async () => {
+    servers();
+    const agent = await loginAs('admin@seerr.dev', 'test1234');
+    const res = await agent
+      .post('/request')
+      .send({ ...body, mediaType: MediaType.TV, seasons: [1] });
+
+    assert.strictEqual(res.status, 403);
+  });
+
+  it('is sent to the 3D server and linked to the 3D copy', async (t) => {
+    servers();
+    const urls: string[] = [];
+    t.mock.method(RadarrAPI, 'buildUrl', (server: RadarrSettings) => {
+      urls.push(server.name);
+      return 'http://localhost';
+    });
+    // An instance property, so it can only be replaced through a setter
+    Object.defineProperty(RadarrAPI.prototype, 'addMovie', {
+      get: () => async () => ({ id: 77, titleSlug: 'avatar' }),
+      set() {},
+      configurable: true,
+    });
+    t.after(() => {
+      delete (RadarrAPI.prototype as Partial<RadarrAPI>).addMovie;
+    });
+
+    const agent = await loginAs('admin@seerr.dev', 'test1234');
+    const res = await agent.post('/request').send(body);
+    assert.strictEqual(res.status, 201);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    const media = await getRepository(Media).findOneOrFail({
+      where: { tmdbId: body.mediaId },
+    });
+    assert.strictEqual(urls[0], 'Radarr 1');
+    assert.strictEqual(media.serviceId3d, 2);
+    assert.strictEqual(media.externalServiceId3d, 77);
+    assert.ok(media.serviceId == null);
   });
 });

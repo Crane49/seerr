@@ -12,12 +12,14 @@ const messages = defineMessages('components.DownloadBlock', {
 interface DownloadBlockProps {
   downloadItem: DownloadingItem;
   is4k?: boolean;
+  is3d?: boolean;
   title?: string;
 }
 
 const DownloadBlock = ({
   downloadItem,
   is4k = false,
+  is3d = false,
   title,
 }: DownloadBlockProps) => {
   const intl = useIntl();
@@ -66,9 +68,9 @@ const DownloadBlock = ({
       </div>
       <div className="flex items-center justify-between text-xs">
         <span>
-          {is4k && (
+          {(is4k || is3d) && (
             <Badge badgeType="warning" className="mr-2">
-              4K
+              {is3d ? '3D' : '4K'}
             </Badge>
           )}
           <Badge className="capitalize">{downloadItem.status}</Badge>

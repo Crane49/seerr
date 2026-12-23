@@ -107,9 +107,11 @@ These following special variables are only included in media-related notificatio
 | `{{media_tvdbid}}`          | The media's TheTVDB ID                                                                                         |
 | `{{media_status}}`          | The media's availability status (`UNKNOWN`, `PENDING`, `PROCESSING`, `PARTIALLY_AVAILABLE`, or `AVAILABLE`)    |
 | `{{media_status4k}}`        | The media's 4K availability status (`UNKNOWN`, `PENDING`, `PROCESSING`, `PARTIALLY_AVAILABLE`, or `AVAILABLE`) |
+| `{{media_status3d}}`        | The media's 3D availability status (`UNKNOWN`, `PENDING`, `PROCESSING`, `PARTIALLY_AVAILABLE`, or `AVAILABLE`) |
 | `{{media_jellyfinMediaId}}` | The media's Jellyfin Media ID                                                                                  |
 | `{{media_plexRatingKey}}`   | The media's Plex ratingKey, if available (for standard library match)                                          |
 | `{{media_plexRatingKey4k}}` | The media's Plex ratingKey for 4K match, if available                                                          |
+| `{{media_plexRatingKey3d}}` | The media's Plex ratingKey for 3D match, if available                                                          |
 
 ### Request
 

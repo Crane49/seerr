@@ -34,6 +34,7 @@ import type { DownloadingItem } from '@server/lib/downloadtracker';
 import type { RadarrSettings, SonarrSettings } from '@server/lib/settings';
 import type { MovieDetails } from '@server/models/Movie';
 import type { TvDetails } from '@server/models/Tv';
+import type { MediaVersion } from '@server/utils/mediaVersion';
 import axios from 'axios';
 import Link from 'next/link';
 import { useState } from 'react';
@@ -59,6 +60,7 @@ const messages = defineMessages('components.ManageSlideOver', {
   manageModalRequests: 'Requests',
   manageModalMedia: 'Media',
   manageModalMedia4k: '4K Media',
+  manageModalMedia3d: '3D Media',
   manageModalAdvanced: 'Advanced',
   manageModalNoRequests: 'No requests.',
   manageModalClearMedia: 'Clear Data',
@@ -69,12 +71,15 @@ const messages = defineMessages('components.ManageSlideOver', {
   openarr: 'Open in {arr}',
   removearr: 'Remove from {arr}',
   openarr4k: 'Open in 4K {arr}',
+  openarr3d: 'Open in 3D {arr}',
   removearr4k: 'Remove from 4K {arr}',
+  removearr3d: 'Remove from 3D {arr}',
   clearmediadataerror: 'Something went wrong while clearing the media data.',
   removemediaerror: 'Something went wrong while removing the media.',
   downloadstatus: 'Downloads',
   markavailable: 'Mark as Available',
   mark4kavailable: 'Mark as Available in 4K',
+  mark3davailable: 'Mark as Available in 3D',
   markallseasonsavailable: 'Mark All Seasons as Available',
   markallseasons4kavailable: 'Mark All Seasons as Available in 4K',
   opentautulli: 'Open in Tautulli',
@@ -120,7 +125,7 @@ const ManageSlideOver = ({
   const { addToast } = useToasts();
   const settings = useSettings();
   const [showReplaceModal, setShowReplaceModal] = useState(false);
-  const [replace4k, setReplace4k] = useState(false);
+  const [replaceVersion, setReplaceVersion] = useState<MediaVersion>('');
   const { data: watchData } = useSWR<MediaWatchDataResponse>(
     settings.currentSettings.mediaServerType === MediaServerType.PLEX &&
       data.mediaInfo &&
@@ -150,11 +155,11 @@ const ManageSlideOver = ({
     }
   };
 
-  const deleteMediaFile = async (is4k = false) => {
+  const deleteMediaFile = async (version: MediaVersion) => {
     if (data.mediaInfo) {
       try {
         await axios.delete(
-          `/api/v1/media/${data.mediaInfo.id}/file?is4k=${is4k}`
+          `/api/v1/media/${data.mediaInfo.id}/file?is4k=${version === '4k'}&is3d=${version === '3d'}`
         );
       } catch (e) {
         if (!axios.isAxiosError(e) || e.response?.status !== 404) {
@@ -217,10 +222,19 @@ const ManageSlideOver = ({
     return false;
   };
 
-  const markAvailable = async (is4k = false) => {
+  const isDefault3dService = () =>
+    radarrData?.some(
+      (radarr) =>
+        radarr.isDefault &&
+        radarr.is3d &&
+        radarr.id === data.mediaInfo?.serviceId3d
+    ) ?? false;
+
+  const markAvailable = async (version: MediaVersion) => {
     if (data.mediaInfo) {
       await axios.post(`/api/v1/media/${data.mediaInfo?.id}/available`, {
-        is4k,
+        is4k: version === '4k',
+        is3d: version === '3d',
         ...(mediaType === 'tv' && {
           seasons: data.seasons.filter((season) => season.seasonNumber !== 0),
         }),
@@ -252,17 +266,17 @@ const ManageSlideOver = ({
     );
   };
 
-  const replaceButton = (is4k: boolean) => (
+  const replaceButton = (version: MediaVersion) => (
     <Button
       buttonType="danger"
       className="w-full"
       onClick={() => {
-        setReplace4k(is4k);
+        setReplaceVersion(version);
         setShowReplaceModal(true);
       }}
     >
       <ArrowPathIcon />
-      <span>{intl.formatMessage(getReplaceLabel(mediaType, is4k))}</span>
+      <span>{intl.formatMessage(getReplaceLabel(mediaType, version))}</span>
     </Button>
   );
 
@@ -282,7 +296,7 @@ const ManageSlideOver = ({
           show={showReplaceModal}
           mediaId={data.mediaInfo.id}
           mediaType={mediaType}
-          is4k={replace4k}
+          version={replaceVersion}
           onCancel={() => setShowReplaceModal(false)}
           onComplete={() => {
             setShowReplaceModal(false);
@@ -292,7 +306,8 @@ const ManageSlideOver = ({
       )}
       <div className="space-y-6">
         {((data?.mediaInfo?.downloadStatus ?? []).length > 0 ||
-          (data?.mediaInfo?.downloadStatus4k ?? []).length > 0) && (
+          (data?.mediaInfo?.downloadStatus4k ?? []).length > 0 ||
+          (data?.mediaInfo?.downloadStatus3d ?? []).length > 0) && (
           <div>
             <h3 className="mb-2 text-xl font-bold">
               {intl.formatMessage(messages.downloadstatus)}
@@ -319,6 +334,18 @@ const ManageSlideOver = ({
                     >
                       <li className="border-b border-gray-700 last:border-b-0">
                         <DownloadBlock downloadItem={status} is4k />
+                      </li>
+                    </Tooltip>
+                  )
+                )}
+                {filterDuplicateDownloads(data.mediaInfo?.downloadStatus3d).map(
+                  (status, index) => (
+                    <Tooltip
+                      key={`dl-status-3d-${status.externalId}-${index}`}
+                      content={status.title}
+                    >
+                      <li className="border-b border-gray-700 last:border-b-0">
+                        <DownloadBlock downloadItem={status} is3d />
                       </li>
                     </Tooltip>
                   )
@@ -510,14 +537,14 @@ const ManageSlideOver = ({
                   </a>
                 )}
 
-                {data.mediaInfo?.serviceUrl && replaceButton(false)}
+                {data.mediaInfo?.serviceUrl && replaceButton('')}
 
                 {hasPermission(Permission.ADMIN) &&
                   data?.mediaInfo?.serviceUrl &&
                   isDefaultService() && (
                     <div>
                       <ConfirmButton
-                        onClick={() => deleteMediaFile(false)}
+                        onClick={() => deleteMediaFile('')}
                         confirmText={intl.formatMessage(
                           globalMessages.areyousure
                         )}
@@ -673,11 +700,11 @@ const ManageSlideOver = ({
                         </span>
                       </Button>
                     </a>
-                    {replaceButton(true)}
+                    {replaceButton('4k')}
                     {isDefault4kService() && (
                       <div>
                         <ConfirmButton
-                          onClick={() => deleteMediaFile(true)}
+                          onClick={() => deleteMediaFile('4k')}
                           confirmText={intl.formatMessage(
                             globalMessages.areyousure
                           )}
@@ -710,6 +737,54 @@ const ManageSlideOver = ({
               </div>
             </div>
           )}
+        {hasPermission(Permission.ADMIN) && data.mediaInfo?.serviceUrl3d && (
+          <div>
+            <h3 className="mb-2 text-xl font-bold">
+              {intl.formatMessage(messages.manageModalMedia3d)}
+            </h3>
+            <div className="space-y-2">
+              <a
+                href={data.mediaInfo.serviceUrl3d}
+                target="_blank"
+                rel="noreferrer"
+                className="block"
+              >
+                <Button buttonType="ghost" className="w-full">
+                  <ServerIcon />
+                  <span>
+                    {intl.formatMessage(messages.openarr3d, { arr: 'Radarr' })}
+                  </span>
+                </Button>
+              </a>
+              {replaceButton('3d')}
+              {isDefault3dService() && (
+                <div>
+                  <ConfirmButton
+                    onClick={() => deleteMediaFile('3d')}
+                    confirmText={intl.formatMessage(globalMessages.areyousure)}
+                    className="w-full"
+                  >
+                    <TrashIcon />
+                    <span>
+                      {intl.formatMessage(messages.removearr3d, {
+                        arr: 'Radarr',
+                      })}
+                    </span>
+                  </ConfirmButton>
+                  <div className="mt-1 text-xs text-gray-400">
+                    {intl.formatMessage(
+                      messages.manageModalRemoveMediaWarning,
+                      {
+                        mediaType: intl.formatMessage(messages.movie),
+                        arr: 'Radarr',
+                      }
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
         {hasPermission(Permission.ADMIN) &&
           data?.mediaInfo &&
           data.mediaInfo.status !== MediaStatus.BLOCKLISTED && (
@@ -720,7 +795,7 @@ const ManageSlideOver = ({
               <div className="space-y-2">
                 {data?.mediaInfo.status !== MediaStatus.AVAILABLE && (
                   <Button
-                    onClick={() => markAvailable()}
+                    onClick={() => markAvailable('')}
                     className="w-full"
                     buttonType="success"
                   >
@@ -737,7 +812,7 @@ const ManageSlideOver = ({
                 {data?.mediaInfo.status4k !== MediaStatus.AVAILABLE &&
                   settings.currentSettings.series4kEnabled && (
                     <Button
-                      onClick={() => markAvailable(true)}
+                      onClick={() => markAvailable('4k')}
                       className="w-full"
                       buttonType="success"
                     >
@@ -748,6 +823,20 @@ const ManageSlideOver = ({
                             ? messages.mark4kavailable
                             : messages.markallseasons4kavailable
                         )}
+                      </span>
+                    </Button>
+                  )}
+                {mediaType === 'movie' &&
+                  data.mediaInfo.status3d !== MediaStatus.AVAILABLE &&
+                  settings.currentSettings.movie3dEnabled && (
+                    <Button
+                      onClick={() => markAvailable('3d')}
+                      className="w-full"
+                      buttonType="success"
+                    >
+                      <CheckCircleIcon />
+                      <span>
+                        {intl.formatMessage(messages.mark3davailable)}
                       </span>
                     </Button>
                   )}

@@ -9,6 +9,7 @@ import { getRepository } from '@server/datasource';
 import OverrideRule from '@server/entity/OverrideRule';
 import type { User } from '@server/entity/User';
 import { getSettings } from '@server/lib/settings';
+import { isSameVersion } from '@server/utils/mediaVersion';
 
 export type OverrideRulesResult = {
   rootFolder: string | null;
@@ -19,6 +20,7 @@ export type OverrideRulesResult = {
 async function overrideRules({
   mediaType,
   is4k,
+  is3d = false,
   tmdbMedia,
   requestUser,
   tags = null,
@@ -26,6 +28,7 @@ async function overrideRules({
 }: {
   mediaType: MediaType;
   is4k: boolean;
+  is3d?: boolean;
   tmdbMedia: TmdbMovieDetails | TmdbTvDetails;
   requestUser: User;
   tags?: number[] | null;
@@ -39,9 +42,9 @@ async function overrideRules({
   const serviceIdField =
     mediaType === MediaType.MOVIE ? 'radarrServiceId' : 'sonarrServiceId';
   if (serviceId === undefined) {
-    const defaultRadarrId = is4k
-      ? settings.radarr.find((r) => r.is4k && r.isDefault)?.id
-      : settings.radarr.find((r) => !r.is4k && r.isDefault)?.id;
+    const defaultRadarrId = settings.radarr.find(
+      (r) => r.isDefault && isSameVersion(r, { is4k, is3d })
+    )?.id;
     const defaultSonarrId = is4k
       ? settings.sonarr.find((s) => s.is4k && s.isDefault)?.id
       : settings.sonarr.find((s) => !s.is4k && s.isDefault)?.id;

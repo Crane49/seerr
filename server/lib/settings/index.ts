@@ -87,6 +87,8 @@ export interface DVRSettings {
 }
 
 export interface RadarrSettings extends DVRSettings {
+  /** Never set together with is4k. Missing on servers saved before 3D support. */
+  is3d?: boolean;
   minimumAvailability: string;
 }
 
@@ -199,6 +201,7 @@ interface FullPublicSettings extends PublicSettings {
   localLogin: boolean;
   mediaServerLogin: boolean;
   movie4kEnabled: boolean;
+  movie3dEnabled: boolean;
   series4kEnabled: boolean;
   discoverRegion: string;
   streamingRegion: string;
@@ -724,6 +727,9 @@ class Settings {
       jellyfinForgotPasswordUrl: this.data.jellyfin.jellyfinForgotPasswordUrl,
       movie4kEnabled: this.data.radarr.some(
         (radarr) => radarr.is4k && radarr.isDefault
+      ),
+      movie3dEnabled: this.data.radarr.some(
+        (radarr) => radarr.is3d && radarr.isDefault
       ),
       series4kEnabled: this.data.sonarr.some(
         (sonarr) => sonarr.is4k && sonarr.isDefault

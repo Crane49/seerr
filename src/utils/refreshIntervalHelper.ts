@@ -21,12 +21,14 @@ export const refreshIntervalHelper = (
   downloadItem: {
     downloadStatus: DownloadingItem[] | undefined;
     downloadStatus4k: DownloadingItem[] | undefined;
+    downloadStatus3d?: DownloadingItem[] | undefined;
   },
   timer: number
 ) => {
   if (
     (downloadItem.downloadStatus ?? []).length > 0 ||
-    (downloadItem.downloadStatus4k ?? []).length > 0
+    (downloadItem.downloadStatus4k ?? []).length > 0 ||
+    (downloadItem.downloadStatus3d ?? []).length > 0
   ) {
     return timer;
   } else {
@@ -44,6 +46,7 @@ export const mediaRefreshInterval = (
       {
         downloadStatus: media?.downloadStatus,
         downloadStatus4k: media?.downloadStatus4k,
+        downloadStatus3d: media?.downloadStatus3d,
       },
       timer
     )
@@ -53,11 +56,13 @@ export const mediaRefreshInterval = (
   }
 
   // The queue empties before the media turns available, and briefly on every sync reset
-  const processing = [media, ...(media?.seasons ?? [])].some(
-    (item) =>
-      item?.status === MediaStatus.PROCESSING ||
-      item?.status4k === MediaStatus.PROCESSING
-  );
+  const processing =
+    media?.status3d === MediaStatus.PROCESSING ||
+    [media, ...(media?.seasons ?? [])].some(
+      (item) =>
+        item?.status === MediaStatus.PROCESSING ||
+        item?.status4k === MediaStatus.PROCESSING
+    );
 
   return sawDownload.current && processing ? timer : 0;
 };

@@ -21,12 +21,15 @@ import { mutate } from 'swr';
 const messages = defineMessages('components.RequestButton', {
   viewrequest: 'View Request',
   viewrequest4k: 'View 4K Request',
+  viewrequest3d: 'View 3D Request',
   requestmore: 'Request More',
   requestmore4k: 'Request More in 4K',
   approverequest: 'Approve Request',
   approverequest4k: 'Approve 4K Request',
+  approverequest3d: 'Approve 3D Request',
   declinerequest: 'Decline Request',
   declinerequest4k: 'Decline 4K Request',
+  declinerequest3d: 'Decline 3D Request',
   approverequests:
     'Approve {requestCount, plural, one {Request} other {{requestCount} Requests}}',
   declinerequests:
@@ -66,14 +69,23 @@ const RequestButton = ({
   const { user, hasPermission } = useUser();
   const [showRequestModal, setShowRequestModal] = useState(false);
   const [showRequest4kModal, setShowRequest4kModal] = useState(false);
+  const [showRequest3dModal, setShowRequest3dModal] = useState(false);
   const [editRequest, setEditRequest] = useState(false);
 
   // All pending requests
   const activeRequests = media?.requests.filter(
-    (request) => request.status === MediaRequestStatus.PENDING && !request.is4k
+    (request) =>
+      request.status === MediaRequestStatus.PENDING &&
+      !request.is4k &&
+      !request.is3d
   );
   const active4kRequests = media?.requests.filter(
     (request) => request.status === MediaRequestStatus.PENDING && request.is4k
+  );
+
+  // Movies only, so there is never more than one
+  const active3dRequest = media?.requests.find(
+    (request) => request.status === MediaRequestStatus.PENDING && request.is3d
   );
 
   // Current user's pending request, or the first pending request
@@ -267,6 +279,44 @@ const RequestButton = ({
     }
   }
 
+  if (active3dRequest) {
+    if (
+      active3dRequest.requestedBy.id === user?.id ||
+      hasPermission(Permission.MANAGE_REQUESTS)
+    ) {
+      buttons.push({
+        id: 'active-3d-request',
+        text: intl.formatMessage(messages.viewrequest3d),
+        action: () => {
+          setEditRequest(true);
+          setShowRequest3dModal(true);
+        },
+        svg: <InformationCircleIcon />,
+      });
+    }
+
+    if (hasPermission(Permission.MANAGE_REQUESTS)) {
+      buttons.push(
+        {
+          id: 'approve-3d-request',
+          text: intl.formatMessage(messages.approverequest3d),
+          action: () => {
+            modifyRequest(active3dRequest, 'approve');
+          },
+          svg: <CheckIcon />,
+        },
+        {
+          id: 'decline-3d-request',
+          text: intl.formatMessage(messages.declinerequest3d),
+          action: () => {
+            modifyRequest(active3dRequest, 'decline');
+          },
+          svg: <XMarkIcon />,
+        }
+      );
+    }
+  }
+
   // Standard request button
   if (
     (!media ||
@@ -360,6 +410,26 @@ const RequestButton = ({
     });
   }
 
+  // 3D request button
+  if (
+    mediaType === 'movie' &&
+    settings.currentSettings.movie3dEnabled &&
+    hasPermission(Permission.REQUEST_3D) &&
+    (!media ||
+      media.status3d === MediaStatus.UNKNOWN ||
+      (media.status3d === MediaStatus.DELETED && !active3dRequest))
+  ) {
+    buttons.push({
+      id: 'request3d',
+      text: intl.formatMessage(globalMessages.request3d),
+      action: () => {
+        setEditRequest(false);
+        setShowRequest3dModal(true);
+      },
+      svg: <ArrowDownTrayIcon />,
+    });
+  }
+
   const [buttonOne, ...others] = buttons;
 
   if (!buttonOne) {
@@ -391,6 +461,20 @@ const RequestButton = ({
         }}
         onCancel={() => setShowRequest4kModal(false)}
       />
+      {mediaType === 'movie' && (
+        <RequestModal
+          tmdbId={tmdbId}
+          show={showRequest3dModal}
+          type="movie"
+          editRequest={editRequest ? active3dRequest : undefined}
+          is3d
+          onComplete={() => {
+            onUpdate();
+            setShowRequest3dModal(false);
+          }}
+          onCancel={() => setShowRequest3dModal(false)}
+        />
+      )}
       <ButtonWithDropdown
         text={
           <>

@@ -83,6 +83,7 @@ const RequestBlock = ({ request, onUpdate }: RequestBlockProps) => {
         tmdbId={request.media.tmdbId}
         type={request.type}
         is4k={request.is4k}
+        is3d={request.is3d}
         editRequest={request}
         onCancel={() => setShowEditModal(false)}
         onComplete={() => {
@@ -204,9 +205,11 @@ const RequestBlock = ({ request, onUpdate }: RequestBlockProps) => {
         <div className="mt-2 sm:flex sm:justify-between">
           <div className="sm:flex">
             <div className="mr-6 flex items-center text-sm leading-5">
-              {request.is4k && (
+              {(request.is4k || request.is3d) && (
                 <span className="mr-1">
-                  <Badge badgeType="warning">4K</Badge>
+                  <Badge badgeType="warning">
+                    {request.is3d ? '3D' : '4K'}
+                  </Badge>
                 </span>
               )}
               {request.status === MediaRequestStatus.APPROVED && (

@@ -12,6 +12,8 @@ import SeasonRequest from '@server/entity/SeasonRequest';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import AsyncLock from '@server/utils/asyncLock';
+import type { MediaVersion } from '@server/utils/mediaVersion';
+import { getVersion, versionKey } from '@server/utils/mediaVersion';
 import { randomUUID } from 'crypto';
 
 // Default scan rates (can be overidden)
@@ -38,6 +40,9 @@ export interface MediaIds {
 
 interface ProcessOptions {
   is4k?: boolean;
+  is3d?: boolean;
+  /** The Plex item also holds a version that isn't 3D. */
+  hasOtherVersions?: boolean;
   mediaAddedAt?: Date;
   ratingKey?: string;
   jellyfinMediaId?: string;
@@ -68,13 +73,14 @@ class BaseScanner<T> {
   protected scannerName: string;
   protected enable4kMovie = false;
   protected enable4kShow = false;
+  protected enable3dMovie = false;
   protected sessionId: string;
   protected running = false;
   // Only the *arr scanners know whether a title is still being pursued.
   protected declineRequestsOnStatusReset = false;
   private statusResetCandidates = new Map<
     string,
-    { mediaId: number; is4k: boolean }
+    { mediaId: number; version: MediaVersion }
   >();
   private seasonResetCandidates = new Map<
     string,
@@ -117,6 +123,8 @@ class BaseScanner<T> {
     tmdbId: number,
     {
       is4k = false,
+      is3d = false,
+      hasOtherVersions = false,
       mediaAddedAt,
       ratingKey,
       jellyfinMediaId,
@@ -130,13 +138,18 @@ class BaseScanner<T> {
     }: ProcessOptions = {}
   ): Promise<void> {
     const mediaRepository = getRepository(Media);
+    const flags = { is4k, is3d };
+    const statusField = versionKey('status', flags);
+    const ratingKeyField = versionKey('ratingKey', flags);
+    const serviceIdField = versionKey('serviceId', flags);
+    const externalServiceIdField = versionKey('externalServiceId', flags);
+    const externalServiceSlugField = versionKey('externalServiceSlug', flags);
 
     await this.asyncLock.dispatch(tmdbId, async () => {
       const existing = await this.getExisting(tmdbId, MediaType.MOVIE);
 
       if (existing) {
         let changedExisting = false;
-        const statusField = is4k ? 'status4k' : 'status';
         const previousStatus = existing[statusField];
         const abandonedEntry = !processing && !hasFile;
         // One server cannot speak for the others; settled after the whole run.
@@ -146,7 +159,7 @@ class BaseScanner<T> {
           previousStatus === MediaStatus.PROCESSING;
 
         if (deferredReset) {
-          this.recordStatusReset(existing.id, is4k);
+          this.recordStatusReset(existing.id, getVersion(flags));
         }
 
         if (previousStatus !== MediaStatus.AVAILABLE && !deferredReset) {
@@ -175,17 +188,25 @@ class BaseScanner<T> {
         }
 
         if (
-          ratingKey &&
-          existing[is4k ? 'ratingKey4k' : 'ratingKey'] !== ratingKey
+          is3d &&
+          existing.releaseTo3d({
+            ratingKey: hasOtherVersions ? undefined : ratingKey,
+            serviceId,
+          })
         ) {
-          existing.addPlexRatingKey(
-            existing[is4k ? 'ratingKey4k' : 'ratingKey']
-          );
-          existing[is4k ? 'ratingKey4k' : 'ratingKey'] = ratingKey;
           changedExisting = true;
         }
 
-        if (existing.addPlexRatingKey(ratingKey)) {
+        if (ratingKey && existing[ratingKeyField] !== ratingKey) {
+          if (!is3d) {
+            existing.addPlexRatingKey(existing[ratingKeyField]);
+          }
+          existing[ratingKeyField] = ratingKey;
+          changedExisting = true;
+        }
+
+        // The stored keys decide whether the standard and 4K copies still exist
+        if (!is3d && existing.addPlexRatingKey(ratingKey)) {
           changedExisting = true;
         }
 
@@ -208,29 +229,25 @@ class BaseScanner<T> {
         if (!deferredReset) {
           if (
             serviceId !== undefined &&
-            existing[is4k ? 'serviceId4k' : 'serviceId'] !== serviceId
+            existing[serviceIdField] !== serviceId
           ) {
-            existing[is4k ? 'serviceId4k' : 'serviceId'] = serviceId;
+            existing[serviceIdField] = serviceId;
             changedExisting = true;
           }
 
           if (
             externalServiceId !== undefined &&
-            existing[is4k ? 'externalServiceId4k' : 'externalServiceId'] !==
-              externalServiceId
+            existing[externalServiceIdField] !== externalServiceId
           ) {
-            existing[is4k ? 'externalServiceId4k' : 'externalServiceId'] =
-              externalServiceId;
+            existing[externalServiceIdField] = externalServiceId;
             changedExisting = true;
           }
 
           if (
             externalServiceSlug !== undefined &&
-            existing[is4k ? 'externalServiceSlug4k' : 'externalServiceSlug'] !==
-              externalServiceSlug
+            existing[externalServiceSlugField] !== externalServiceSlug
           ) {
-            existing[is4k ? 'externalServiceSlug4k' : 'externalServiceSlug'] =
-              externalServiceSlug;
+            existing[externalServiceSlugField] = externalServiceSlug;
             changedExisting = true;
           }
         }
@@ -253,35 +270,30 @@ class BaseScanner<T> {
         newMedia.tmdbId = tmdbId;
         newMedia.imdbId = imdbId;
 
-        newMedia.status =
-          !is4k && !processing
-            ? MediaStatus.AVAILABLE
-            : !is4k && processing
-              ? MediaStatus.PROCESSING
-              : MediaStatus.UNKNOWN;
-        newMedia.status4k =
-          is4k && this.enable4kMovie && !processing
-            ? MediaStatus.AVAILABLE
-            : is4k && this.enable4kMovie && processing
-              ? MediaStatus.PROCESSING
-              : MediaStatus.UNKNOWN;
+        newMedia.status = MediaStatus.UNKNOWN;
+        newMedia.status4k = MediaStatus.UNKNOWN;
+        newMedia.status3d = MediaStatus.UNKNOWN;
+        if (!is4k || this.enable4kMovie) {
+          newMedia[statusField] = processing
+            ? MediaStatus.PROCESSING
+            : MediaStatus.AVAILABLE;
+        }
         newMedia.mediaType = MediaType.MOVIE;
-        newMedia.serviceId = !is4k ? serviceId : undefined;
-        newMedia.serviceId4k = is4k ? serviceId : undefined;
-        newMedia.externalServiceId = !is4k ? externalServiceId : undefined;
-        newMedia.externalServiceId4k = is4k ? externalServiceId : undefined;
-        newMedia.externalServiceSlug = !is4k ? externalServiceSlug : undefined;
-        newMedia.externalServiceSlug4k = is4k ? externalServiceSlug : undefined;
+        newMedia[serviceIdField] = serviceId;
+        newMedia[externalServiceIdField] = externalServiceId;
+        newMedia[externalServiceSlugField] = externalServiceSlug;
 
         if (mediaAddedAt) {
           newMedia.mediaAddedAt = mediaAddedAt;
         }
 
         if (ratingKey) {
-          newMedia.ratingKey = !is4k ? ratingKey : undefined;
-          newMedia.ratingKey4k =
-            is4k && this.enable4kMovie ? ratingKey : undefined;
-          newMedia.addPlexRatingKey(ratingKey);
+          if (!is4k || this.enable4kMovie) {
+            newMedia[ratingKeyField] = ratingKey;
+          }
+          if (!is3d) {
+            newMedia.addPlexRatingKey(ratingKey);
+          }
         }
 
         if (jellyfinMediaId) {
@@ -558,14 +570,14 @@ class BaseScanner<T> {
           previousStatus === MediaStatus.PROCESSING &&
           media.status === MediaStatus.UNKNOWN
         ) {
-          this.recordStatusReset(media.id, false);
+          this.recordStatusReset(media.id, '');
         }
 
         if (
           previousStatus4k === MediaStatus.PROCESSING &&
           media.status4k === MediaStatus.UNKNOWN
         ) {
-          this.recordStatusReset(media.id, true);
+          this.recordStatusReset(media.id, '4k');
         }
       } else {
         // For new media, check actual newSeasons objects instead of scanner
@@ -725,7 +737,7 @@ class BaseScanner<T> {
    */
   protected async declineOrphanedRequests(
     media: Media,
-    is4k: boolean,
+    version: MediaVersion,
     reason = 'not found in any Sonarr/Radarr server'
   ): Promise<void> {
     if (media.requests === undefined) {
@@ -736,7 +748,8 @@ class BaseScanner<T> {
 
     const orphanedRequests = (media.requests ?? []).filter(
       (request) =>
-        request.is4k === is4k && request.status === MediaRequestStatus.APPROVED
+        getVersion(request) === version &&
+        request.status === MediaRequestStatus.APPROVED
     );
 
     for (const request of orphanedRequests) {
@@ -762,12 +775,15 @@ class BaseScanner<T> {
     );
   }
 
-  private recordStatusReset(mediaId: number, is4k: boolean): void {
+  private recordStatusReset(mediaId: number, version: MediaVersion): void {
     if (!this.declineRequestsOnStatusReset) {
       return;
     }
 
-    this.statusResetCandidates.set(`${mediaId}:${is4k}`, { mediaId, is4k });
+    this.statusResetCandidates.set(`${mediaId}:${version}`, {
+      mediaId,
+      version,
+    });
   }
 
   private recordSeasonReset(
@@ -791,21 +807,25 @@ class BaseScanner<T> {
 
   // Runs once the caller can answer for every server, not just the current one.
   protected async resolveStatusResets(
-    isAbandoned: (media: Media, is4k: boolean, seasonNumber?: number) => boolean
+    isAbandoned: (
+      media: Media,
+      version: MediaVersion,
+      seasonNumber?: number
+    ) => boolean
   ): Promise<void> {
     const mediaRepository = getRepository(Media);
 
-    for (const { mediaId, is4k } of this.statusResetCandidates.values()) {
+    for (const { mediaId, version } of this.statusResetCandidates.values()) {
       const media = await mediaRepository.findOne({
         where: { id: mediaId },
         relations: { requests: true },
       });
 
-      if (!media || !isAbandoned(media, is4k)) {
+      if (!media || !isAbandoned(media, version)) {
         continue;
       }
 
-      const statusField = is4k ? 'status4k' : 'status';
+      const statusField = `status${version}` as const;
 
       // A show's status only ever changes through its season rollup.
       if (
@@ -821,7 +841,7 @@ class BaseScanner<T> {
 
       await this.declineOrphanedRequests(
         media,
-        is4k,
+        version,
         'reset to UNKNOWN after the Sonarr/Radarr entry went unmonitored with nothing downloaded'
       );
     }
@@ -849,7 +869,7 @@ class BaseScanner<T> {
       for (const season of media.seasons) {
         if (
           !seasonNumbers.has(season.seasonNumber) ||
-          !isAbandoned(media, is4k, season.seasonNumber)
+          !isAbandoned(media, getVersion({ is4k }), season.seasonNumber)
         ) {
           continue;
         }
@@ -949,6 +969,14 @@ class BaseScanner<T> {
     if (this.enable4kMovie) {
       this.log(
         'At least one 4K Radarr server was detected. 4K movie detection is now enabled',
+        'info'
+      );
+    }
+
+    this.enable3dMovie = settings.radarr.some((radarr) => radarr.is3d);
+    if (this.enable3dMovie) {
+      this.log(
+        'At least one 3D Radarr server was detected. 3D movie detection is now enabled',
         'info'
       );
     }

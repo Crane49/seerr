@@ -248,6 +248,7 @@ CoreApp.getInitialProps = async (initialProps) => {
     hideBlocklisted: false,
     hideRequested: false,
     movie4kEnabled: false,
+    movie3dEnabled: false,
     series4kEnabled: false,
     localLogin: true,
     mediaServerLogin: true,

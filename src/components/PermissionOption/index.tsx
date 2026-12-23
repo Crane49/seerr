@@ -93,7 +93,10 @@ const PermissionOption = ({
     // Request 4K Series and Auto-Approve 4K Series require 4K series requests to be enabled
     ((option.permission === Permission.REQUEST_4K_TV ||
       option.permission === Permission.AUTO_APPROVE_4K_TV) &&
-      !settings.currentSettings.series4kEnabled)
+      !settings.currentSettings.series4kEnabled) ||
+    // Request 3D requires 3D movie requests to be enabled
+    (option.permission === Permission.REQUEST_3D &&
+      !settings.currentSettings.movie3dEnabled)
   ) {
     disabled = true;
     checked = false;

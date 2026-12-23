@@ -3,9 +3,23 @@ import { radarrScanner } from '@server/lib/scanners/radarr';
 import type { RadarrSettings } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
+import { isSameVersion } from '@server/utils/mediaVersion';
 import { Router } from 'express';
 
 const radarrRoutes = Router();
+
+// Pick up what a server already has right away, instead of waiting for the
+// nightly scan, so existing titles don't show as unrequested.
+const scanNow = () => {
+  if (!radarrScanner.status().running) {
+    radarrScanner.run().catch((e) =>
+      logger.error('Radarr scan after saving a server failed', {
+        label: 'Radarr',
+        errorMessage: e.message,
+      })
+    );
+  }
+};
 
 radarrRoutes.get('/', (_req, res) => {
   const settings = getSettings();
@@ -17,6 +31,8 @@ radarrRoutes.post('/', async (req, res) => {
   const settings = getSettings();
 
   const newRadarr = req.body as RadarrSettings;
+  // A server holds one version, so 4K doesn't apply to a 3D one
+  newRadarr.is4k = newRadarr.is4k && !newRadarr.is3d;
   const lastItem = settings.radarr[settings.radarr.length - 1];
   newRadarr.id = lastItem ? lastItem.id + 1 : 0;
 
@@ -25,7 +41,7 @@ radarrRoutes.post('/', async (req, res) => {
   // and are the default
   if (req.body.isDefault) {
     settings.radarr
-      .filter((radarrInstance) => radarrInstance.is4k === req.body.is4k)
+      .filter((radarrInstance) => isSameVersion(radarrInstance, req.body))
       .forEach((radarrInstance) => {
         radarrInstance.isDefault = false;
       });
@@ -34,16 +50,7 @@ radarrRoutes.post('/', async (req, res) => {
   settings.radarr = [...settings.radarr, newRadarr];
   await settings.save();
 
-  // Pick up what this server already has right away, instead of waiting for
-  // the nightly scan, so existing titles don't show as unrequested.
-  if (!radarrScanner.status().running) {
-    radarrScanner.run().catch((e) =>
-      logger.error('Radarr scan after adding a server failed', {
-        label: 'Radarr',
-        errorMessage: e.message,
-      })
-    );
-  }
+  scanNow();
 
   return res.status(201).json(newRadarr);
 });
@@ -104,19 +111,29 @@ radarrRoutes.put<{ id: string }, RadarrSettings, RadarrSettings>(
     // and are the default
     if (req.body.isDefault) {
       settings.radarr
-        .filter((radarrInstance) => radarrInstance.is4k === req.body.is4k)
+        .filter((radarrInstance) => isSameVersion(radarrInstance, req.body))
         .forEach((radarrInstance) => {
           radarrInstance.isDefault = false;
         });
     }
 
+    const previous = settings.radarr[radarrIndex];
     settings.radarr[radarrIndex] = {
       ...req.body,
+      is4k: req.body.is4k && !req.body.is3d,
       id: Number(req.params.id),
     } as RadarrSettings;
     await settings.save();
 
-    return res.status(200).json(settings.radarr[radarrIndex]);
+    const updated = settings.radarr[radarrIndex];
+    if (
+      updated.syncEnabled &&
+      (!previous.syncEnabled || !isSameVersion(previous, updated))
+    ) {
+      scanNow();
+    }
+
+    return res.status(200).json(updated);
   }
 );
 

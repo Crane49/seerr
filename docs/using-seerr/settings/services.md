@@ -30,6 +30,12 @@ If you have separate 4K Radarr/Sonarr servers, you need to designate default 4K 
 
 Only select this option if you have separate non-4K and 4K servers. If you only have a single Radarr/Sonarr server, do _not_ check this box!
 
+#### 3D Server
+
+Only select this option for a separate Radarr server that downloads 3D movies. Once a 3D server is also marked as the default, users with the **Request 3D Movies** permission can request a movie in 3D, even if it is already available in 2D.
+
+Plex does not report whether a movie is in 3D. If you scan your 3D movies through Plex, Seerr recognizes them when their library has "3D" in its name, or when they are in the root folder of the 3D server.
+
 #### Server Name
 
 Enter a friendly name for the Radarr/Sonarr server.

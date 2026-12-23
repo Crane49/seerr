@@ -91,6 +91,7 @@ const messages = defineMessages('components.MovieDetails', {
   downloadstatus: 'Download Status',
   play: 'Play on {mediaServerName}',
   play4k: 'Play 4K on {mediaServerName}',
+  play3d: 'Play 3D on {mediaServerName}',
   markavailable: 'Mark as Available',
   mark4kavailable: 'Mark as Available in 4K',
   showmore: 'Show More',
@@ -177,11 +178,17 @@ const MovieDetails = ({ movie }: MovieDetailsProps) => {
     []
   );
 
-  const { mediaUrl: plexUrl, mediaUrl4k: plexUrl4k } = useDeepLinks({
+  const {
+    mediaUrl: plexUrl,
+    mediaUrl4k: plexUrl4k,
+    mediaUrl3d: plexUrl3d,
+  } = useDeepLinks({
     mediaUrl: data?.mediaInfo?.mediaUrl,
     mediaUrl4k: data?.mediaInfo?.mediaUrl4k,
+    mediaUrl3d: data?.mediaInfo?.mediaUrl3d,
     iOSPlexUrl: data?.mediaInfo?.iOSPlexUrl,
     iOSPlexUrl4k: data?.mediaInfo?.iOSPlexUrl4k,
+    iOSPlexUrl3d: data?.mediaInfo?.iOSPlexUrl3d,
   });
 
   if (!data && !error) {
@@ -218,6 +225,21 @@ const MovieDetails = ({ movie }: MovieDetailsProps) => {
     mediaLinks.push({
       text: getAvailable4kMediaServerName(),
       url: plexUrl4k,
+      svg: <PlayIcon />,
+    });
+  }
+
+  const can3d =
+    settings.currentSettings.movie3dEnabled &&
+    hasPermission(Permission.REQUEST_3D);
+
+  if (can3d && plexUrl3d) {
+    // Only the Plex scanner finds 3D copies
+    mediaLinks.push({
+      text: intl.formatMessage(messages.play3d, {
+        mediaServerName: ServerType.PLEX,
+      }),
+      url: plexUrl3d,
       svg: <PlayIcon />,
     });
   }
@@ -566,6 +588,21 @@ const MovieDetails = ({ movie }: MovieDetailsProps) => {
                   serviceUrl={data.mediaInfo?.serviceUrl4k}
                 />
               )}
+            {(can3d ||
+              (settings.currentSettings.movie3dEnabled &&
+                hasPermission(Permission.MANAGE_REQUESTS))) && (
+              <StatusBadge
+                status={data.mediaInfo?.status3d}
+                downloadItem={data.mediaInfo?.downloadStatus3d}
+                title={data.title}
+                is3d
+                inProgress={(data.mediaInfo?.downloadStatus3d ?? []).length > 0}
+                tmdbId={data.mediaInfo?.tmdbId}
+                mediaType="movie"
+                plexUrl={plexUrl3d}
+                serviceUrl={data.mediaInfo?.serviceUrl3d}
+              />
+            )}
           </div>
           <h1 data-testid="media-title">
             {data.title}{' '}
@@ -660,7 +697,8 @@ const MovieDetails = ({ movie }: MovieDetailsProps) => {
                   type: 'or',
                 }
               ) &&
-              data.mediaInfo?.status4k === MediaStatus.AVAILABLE)) &&
+              data.mediaInfo?.status4k === MediaStatus.AVAILABLE) ||
+            (can3d && data.mediaInfo?.status3d === MediaStatus.AVAILABLE)) &&
             hasPermission(
               [Permission.CREATE_ISSUES, Permission.MANAGE_ISSUES],
               {
@@ -682,7 +720,8 @@ const MovieDetails = ({ movie }: MovieDetailsProps) => {
             (data.mediaInfo.jellyfinMediaId ||
               data.mediaInfo.jellyfinMediaId4k ||
               data.mediaInfo.status !== MediaStatus.UNKNOWN ||
-              data.mediaInfo.status4k !== MediaStatus.UNKNOWN) && (
+              data.mediaInfo.status4k !== MediaStatus.UNKNOWN ||
+              data.mediaInfo.status3d !== MediaStatus.UNKNOWN) && (
               <Tooltip content={intl.formatMessage(messages.managemovie)}>
                 <Button
                   buttonType="ghost"

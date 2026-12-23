@@ -14,6 +14,11 @@ import { Permission } from '@server/lib/permissions';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import { DbAwareColumn, resolveDbType } from '@server/utils/DbColumnHelper';
+import {
+  getVersionPrefix,
+  isSameVersion,
+  versionKey,
+} from '@server/utils/mediaVersion';
 import requestLock, {
   mediaKey,
   mediaLock,
@@ -55,7 +60,12 @@ export class MediaRequest {
     options: MediaRequestOptions = {}
   ): Promise<MediaRequest> {
     // is4k is optional, and an undefined one binds as null in the duplicate query
-    const body = { ...requestBody, is4k: !!requestBody.is4k };
+    const is3d = !!requestBody.is3d;
+    const body = { ...requestBody, is4k: !!requestBody.is4k && !is3d, is3d };
+
+    if (is3d && body.mediaType !== MediaType.MOVIE) {
+      throw new RequestPermissionError('Only movies can be requested in 3D.');
+    }
 
     // Only a caller allowed to set the request user may queue on their lock
     const lockUserId =
@@ -109,18 +119,20 @@ export class MediaRequest {
     if (
       requestBody.mediaType === MediaType.MOVIE &&
       !requestUser.hasPermission(
-        requestBody.is4k
-          ? [Permission.REQUEST_4K, Permission.REQUEST_4K_MOVIE]
-          : [Permission.REQUEST, Permission.REQUEST_MOVIE],
+        requestBody.is3d
+          ? [Permission.REQUEST_3D]
+          : requestBody.is4k
+            ? [Permission.REQUEST_4K, Permission.REQUEST_4K_MOVIE]
+            : [Permission.REQUEST, Permission.REQUEST_MOVIE],
         {
           type: 'or',
         }
       )
     ) {
       throw new RequestPermissionError(
-        `You do not have permission to make ${
-          requestBody.is4k ? '4K ' : ''
-        }movie requests.`
+        `You do not have permission to make ${getVersionPrefix(
+          requestBody
+        )}movie requests.`
       );
     } else if (
       requestBody.mediaType === MediaType.TV &&
@@ -185,8 +197,10 @@ export class MediaRequest {
       media = new Media({
         tmdbId: tmdbMedia.id,
         tvdbId: requestBody.tvdbId ?? tmdbMedia.external_ids.tvdb_id,
-        status: !requestBody.is4k ? MediaStatus.PENDING : MediaStatus.UNKNOWN,
-        status4k: requestBody.is4k ? MediaStatus.PENDING : MediaStatus.UNKNOWN,
+        status: MediaStatus.UNKNOWN,
+        status4k: MediaStatus.UNKNOWN,
+        status3d: MediaStatus.UNKNOWN,
+        [versionKey('status', requestBody)]: MediaStatus.PENDING,
         mediaType: requestBody.mediaType,
       });
     } else {
@@ -200,20 +214,12 @@ export class MediaRequest {
         throw new BlocklistedMediaError('This media is blocklisted.');
       }
 
+      const statusKey = versionKey('status', requestBody);
       if (
-        (media.status === MediaStatus.UNKNOWN ||
-          media.status === MediaStatus.DELETED) &&
-        !requestBody.is4k
+        media[statusKey] === MediaStatus.UNKNOWN ||
+        media[statusKey] === MediaStatus.DELETED
       ) {
-        media.status = MediaStatus.PENDING;
-      }
-
-      if (
-        (media.status4k === MediaStatus.UNKNOWN ||
-          media.status4k === MediaStatus.DELETED) &&
-        requestBody.is4k
-      ) {
-        media.status4k = MediaStatus.PENDING;
+        media[statusKey] = MediaStatus.PENDING;
       }
     }
 
@@ -222,6 +228,7 @@ export class MediaRequest {
       .leftJoinAndSelect('request.media', 'media')
       .leftJoinAndSelect('request.requestedBy', 'user')
       .where('request.is4k = :is4k', { is4k: requestBody.is4k })
+      .andWhere('request.is3d = :is3d', { is3d: requestBody.is3d })
       .andWhere('media.tmdbId = :tmdbId', { tmdbId: tmdbMedia.id })
       .andWhere('media.mediaType = :mediaType', {
         mediaType: requestBody.mediaType,
@@ -239,6 +246,7 @@ export class MediaRequest {
           tmdbId: tmdbMedia.id,
           mediaType: requestBody.mediaType,
           is4k: requestBody.is4k,
+          is3d: requestBody.is3d,
           label: 'Media Request',
         });
 
@@ -249,7 +257,7 @@ export class MediaRequest {
 
       // If an existing auto-request for this media exists from the same user,
       // don't allow a new one.
-      const statusKey = requestBody.is4k ? 'status4k' : 'status';
+      const statusKey = versionKey('status', requestBody);
       if (
         existing.find(
           (r) =>
@@ -272,7 +280,7 @@ export class MediaRequest {
     const requestsServer =
       isAdvanced && requestBody.serverId != null && requestBody.serverId >= 0;
 
-    // An unknown serverId, or one for the other 4K type, falls back to the default server
+    // An unknown serverId, or one for another version, falls back to the default server
     const requestedServiceId =
       requestsServer &&
       (requestBody.mediaType === MediaType.MOVIE
@@ -280,7 +288,8 @@ export class MediaRequest {
         : settings.sonarr
       ).some(
         (server) =>
-          server.id === requestBody.serverId && server.is4k === requestBody.is4k
+          server.id === requestBody.serverId &&
+          isSameVersion(server, requestBody)
       )
         ? requestBody.serverId
         : undefined;
@@ -298,6 +307,7 @@ export class MediaRequest {
     const ruleResult = await overrideRules({
       mediaType: requestBody.mediaType,
       is4k: requestBody.is4k || false,
+      is3d: requestBody.is3d,
       serviceId: requestedServiceId,
       tmdbMedia,
       requestUser,
@@ -368,6 +378,7 @@ export class MediaRequest {
           ? user
           : undefined,
         is4k: requestBody.is4k,
+        is3d: requestBody.is3d,
         serverId: requestedServiceId,
         profileId: profileId,
         rootFolder: rootFolder,
@@ -586,6 +597,9 @@ export class MediaRequest {
   @Column({ default: false })
   public is4k: boolean;
 
+  @Column({ default: false })
+  public is3d: boolean;
+
   @Column({ nullable: true })
   public serverId: number;
 
@@ -694,7 +708,7 @@ export class MediaRequest {
 
       if (
         this.status === MediaRequestStatus.APPROVED &&
-        media[this.is4k ? 'status4k' : 'status'] === MediaStatus.AVAILABLE
+        media[versionKey('status', this)] === MediaStatus.AVAILABLE
       ) {
         logger.info(
           'Media is already available. Sending availability notification instead of approval.',
@@ -761,34 +775,30 @@ export class MediaRequest {
 
       switch (type) {
         case Notification.MEDIA_AVAILABLE:
-          event = `${entity.is4k ? '4K ' : ''}${mediaType} Now Available`;
+          event = `${getVersionPrefix(entity)}${mediaType} Now Available`;
           notifyAdmin = false;
           break;
         case Notification.MEDIA_APPROVED:
-          event = `${entity.is4k ? '4K ' : ''}${mediaType} Request Approved`;
+          event = `${getVersionPrefix(entity)}${mediaType} Request Approved`;
           notifyAdmin = false;
           break;
         case Notification.MEDIA_DECLINED:
-          event = `${entity.is4k ? '4K ' : ''}${mediaType} Request Declined`;
+          event = `${getVersionPrefix(entity)}${mediaType} Request Declined`;
           notifyAdmin = false;
           break;
         case Notification.MEDIA_PENDING:
-          event = `New ${entity.is4k ? '4K ' : ''}${mediaType} Request`;
+          event = `New ${getVersionPrefix(entity)}${mediaType} Request`;
           break;
         case Notification.MEDIA_AUTO_REQUESTED:
-          event = `${
-            entity.is4k ? '4K ' : ''
-          }${mediaType} Request Automatically Submitted`;
+          event = `${getVersionPrefix(entity)}${mediaType} Request Automatically Submitted`;
           notifyAdmin = false;
           notifySystem = false;
           break;
         case Notification.MEDIA_AUTO_APPROVED:
-          event = `${
-            entity.is4k ? '4K ' : ''
-          }${mediaType} Request Automatically Approved`;
+          event = `${getVersionPrefix(entity)}${mediaType} Request Automatically Approved`;
           break;
         case Notification.MEDIA_FAILED:
-          event = `${entity.is4k ? '4K ' : ''}${mediaType} Request Failed`;
+          event = `${getVersionPrefix(entity)}${mediaType} Request Failed`;
           break;
       }
 

@@ -34,6 +34,7 @@ const plexCustomProviderRegex = new RegExp(
 // https://github.com/ZeroQI/Absolute-Series-Scanner/blob/master/README.md#forcing-the-movieseries-id
 const hamaTvdbRegex = new RegExp(/hama:\/\/tvdb[0-9]?-([0-9]+)/);
 const hamaAnidbRegex = new RegExp(/hama:\/\/anidb[0-9]?-([0-9]+)/);
+const library3dRegex = new RegExp(/\b3D\b/i);
 const HAMA_AGENT = 'com.plexapp.agents.hama';
 
 type SyncStatus = StatusBase & {
@@ -227,12 +228,58 @@ class PlexScanner
     }
   }
 
+  /**
+   * 3D if it is in a library with "3D" in its name, or in the root folder of a
+   * 3D Radarr server. File names aren't used, as "Step Up 3D" can be in 2D.
+   */
+  private is3dMedia(media: PlexLibraryItem['Media'][number]): boolean {
+    if (library3dRegex.test(this.currentLibrary.name)) {
+      return true;
+    }
+
+    const normalize = (path: string) =>
+      path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    const { radarr } = getSettings();
+    // A folder shared with another server says nothing about its files
+    const otherFolders = radarr
+      .filter((server) => !server.is3d)
+      .map((server) => normalize(server.activeDirectory));
+    const folders3d = radarr
+      .filter((server) => server.is3d)
+      .map((server) => normalize(server.activeDirectory))
+      .filter((folder) => folder && !otherFolders.includes(folder));
+
+    return (media.Part ?? []).some(({ file }) =>
+      folders3d.some((folder) => normalize(file ?? '').startsWith(`${folder}/`))
+    );
+  }
+
   private async processPlexMovie(plexitem: PlexLibraryItem) {
     const mediaIds = await this.getMediaIds(plexitem);
 
-    const has4k = plexitem.Media.some(
-      (media) => media.videoResolution === '4k'
+    // Plex doesn't report 3D, so it is told apart by where the file is kept
+    const media3d = this.enable3dMovie
+      ? plexitem.Media.filter((media) => this.is3dMedia(media))
+      : [];
+    const otherMedia = plexitem.Media.filter(
+      (media) => !media3d.includes(media)
     );
+
+    if (media3d.length > 0) {
+      await this.processMovie(mediaIds.tmdbId, {
+        is3d: true,
+        hasOtherVersions: otherMedia.length > 0,
+        mediaAddedAt: new Date(plexitem.addedAt * 1000),
+        ratingKey: plexitem.ratingKey,
+        title: plexitem.title,
+      });
+
+      if (otherMedia.length === 0) {
+        return;
+      }
+    }
+
+    const has4k = otherMedia.some((media) => media.videoResolution === '4k');
 
     await this.processMovie(mediaIds.tmdbId, {
       is4k: has4k && this.enable4kMovie,
