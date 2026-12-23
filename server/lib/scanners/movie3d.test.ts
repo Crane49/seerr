@@ -269,6 +269,38 @@ describe('3D movies', () => {
       assert.strictEqual(media.status3d, MediaStatus.UNKNOWN);
     });
 
+    describe('with the 3D folder inside the 2D one on a network share', () => {
+      beforeEach(() => {
+        const [standard, server3d] = getSettings().radarr;
+        standard.activeDirectory = '\\\\Nas\\Movies';
+        server3d.activeDirectory = '\\\\Nas\\Movies\\3D';
+        setLibrary('Movies');
+      });
+
+      for (const [file, is3d] of [
+        ['\\\\Nas\\Movies\\3D\\Avatar (2009)\\Avatar.mkv', true],
+        ['\\\\NAS\\movies\\3D\\Avatar.mkv', true],
+        // The same share as a mapped drive or a mount
+        ['M:\\3D\\Avatar (2009)\\Avatar.mkv', true],
+        ['/mnt/nas/Movies/3D/Avatar (2009)/Avatar.mkv', true],
+        ['\\\\Nas\\Movies\\Avatar (2009)\\Avatar.mkv', false],
+        ['\\\\Nas\\Movies\\Step Up 3D (2010)\\Step Up 3D.mkv', false],
+      ] as const) {
+        it(`takes ${file} for ${is3d ? '3D' : '2D'}`, async () => {
+          plexItems = [plexItem('100', file)];
+
+          await runWithMockTimers(() => plexFullScanner.run());
+
+          const media = await getMovie();
+          const [found, other] = is3d
+            ? [media.status3d, media.status]
+            : [media.status, media.status3d];
+          assert.strictEqual(found, MediaStatus.AVAILABLE);
+          assert.strictEqual(other, MediaStatus.UNKNOWN);
+        });
+      }
+    });
+
     it('handles a 2D and a 3D file merged into one Plex item', async () => {
       setLibrary('Movies');
       plexItems = [

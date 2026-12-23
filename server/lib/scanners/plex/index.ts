@@ -229,8 +229,10 @@ class PlexScanner
   }
 
   /**
-   * 3D if it is in a library with "3D" in its name, or in the root folder of a
-   * 3D Radarr server. File names aren't used, as "Step Up 3D" can be in 2D.
+   * 3D if it is in a library with "3D" in its name, in the root folder of a 3D
+   * Radarr server, or in a folder named exactly "3D". The last one covers Plex
+   * reaching the files by another path than Radarr, such as a mapped drive.
+   * Other names aren't used, as "Step Up 3D" can be in 2D.
    */
   private is3dMedia(media: PlexLibraryItem['Media'][number]): boolean {
     if (library3dRegex.test(this.currentLibrary.name)) {
@@ -249,9 +251,14 @@ class PlexScanner
       .map((server) => normalize(server.activeDirectory))
       .filter((folder) => folder && !otherFolders.includes(folder));
 
-    return (media.Part ?? []).some(({ file }) =>
-      folders3d.some((folder) => normalize(file ?? '').startsWith(`${folder}/`))
-    );
+    return (media.Part ?? []).some(({ file }) => {
+      const path = normalize(file ?? '');
+
+      return (
+        path.includes('/3d/') ||
+        folders3d.some((folder) => path.startsWith(`${folder}/`))
+      );
+    });
   }
 
   private async processPlexMovie(plexitem: PlexLibraryItem) {
