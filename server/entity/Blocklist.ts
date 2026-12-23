@@ -90,6 +90,7 @@ export class Blocklist implements BlocklistItem {
         tmdbId: blocklistRequest.tmdbId,
         status: MediaStatus.BLOCKLISTED,
         status4k: MediaStatus.BLOCKLISTED,
+        status3d: MediaStatus.BLOCKLISTED,
         mediaType: blocklistRequest.mediaType,
         blocklist: Promise.resolve(blocklist),
       });
@@ -99,6 +100,7 @@ export class Blocklist implements BlocklistItem {
       media.blocklist = Promise.resolve(blocklist);
       media.status = MediaStatus.BLOCKLISTED;
       media.status4k = MediaStatus.BLOCKLISTED;
+      media.status3d = MediaStatus.BLOCKLISTED;
 
       await mediaRepository.save(media);
     }

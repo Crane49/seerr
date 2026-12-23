@@ -21,6 +21,14 @@ import type { RadarrSettings, SonarrSettings } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import { getHostname } from '@server/utils/getHostname';
+import type { MediaVersion } from '@server/utils/mediaVersion';
+import { getVersion } from '@server/utils/mediaVersion';
+
+const versionNames: Record<MediaVersion, string> = {
+  '': 'non-4K',
+  '4k': '4K',
+  '3d': '3D',
+};
 
 class AvailabilitySync {
   public running = false;
@@ -159,8 +167,8 @@ class AvailabilitySync {
           //   await this.mediaExistsInJellyfin(media, false);
           // }
 
-          const existsInRadarr = await this.mediaExistsInRadarr(media, false);
-          const existsInRadarr4k = await this.mediaExistsInRadarr(media, true);
+          const existsInRadarr = await this.mediaExistsInRadarr(media, '');
+          const existsInRadarr4k = await this.mediaExistsInRadarr(media, '4k');
 
           // plex
           if (mediaServerType === MediaServerType.PLEX) {
@@ -232,11 +240,22 @@ class AvailabilitySync {
           }
 
           if (!movieExists && media.status === MediaStatus.AVAILABLE) {
-            await this.mediaUpdater(media, false, mediaServerType);
+            await this.mediaUpdater(media, '', mediaServerType);
           }
 
           if (!movieExists4k && media.status4k === MediaStatus.AVAILABLE) {
-            await this.mediaUpdater(media, true, mediaServerType);
+            await this.mediaUpdater(media, '4k', mediaServerType);
+          }
+
+          if (
+            media.status3d === MediaStatus.AVAILABLE &&
+            !(await this.mediaExistsInRadarr(media, '3d')) &&
+            !(
+              mediaServerType === MediaServerType.PLEX &&
+              (await this.movie3dExistsInPlex(media))
+            )
+          ) {
+            await this.mediaUpdater(media, '3d', mediaServerType);
           }
         }
 
@@ -450,7 +469,7 @@ class AvailabilitySync {
                 (season) => season.status === MediaStatus.PARTIALLY_AVAILABLE
               ))
           ) {
-            await this.mediaUpdater(media, false, mediaServerType);
+            await this.mediaUpdater(media, '', mediaServerType);
           }
 
           if (
@@ -464,7 +483,7 @@ class AvailabilitySync {
                 (season) => season.status4k === MediaStatus.PARTIALLY_AVAILABLE
               ))
           ) {
-            await this.mediaUpdater(media, true, mediaServerType);
+            await this.mediaUpdater(media, '4k', mediaServerType);
           }
 
           // TODO: Figure out how to run seasonUpdater for each season
@@ -513,6 +532,7 @@ class AvailabilitySync {
       { status: MediaStatus.PARTIALLY_AVAILABLE },
       { status4k: MediaStatus.AVAILABLE },
       { status4k: MediaStatus.PARTIALLY_AVAILABLE },
+      { status3d: MediaStatus.AVAILABLE },
       { seasons: { status: MediaStatus.AVAILABLE } },
       { seasons: { status: MediaStatus.PARTIALLY_AVAILABLE } },
       { seasons: { status4k: MediaStatus.AVAILABLE } },
@@ -533,7 +553,7 @@ class AvailabilitySync {
 
   private async mediaUpdater(
     media: Media,
-    is4k: boolean,
+    version: MediaVersion,
     mediaServerType: MediaServerType
   ): Promise<void> {
     const mediaRepository = getRepository(Media);
@@ -552,10 +572,11 @@ class AvailabilitySync {
           id: media.id,
         })
         .andWhere(
-          '(request.is4k = :is4k AND request.status = :requestStatus)',
+          '(request.is4k = :is4k AND request.is3d = :is3d AND request.status = :requestStatus)',
           {
             requestStatus: MediaRequestStatus.APPROVED,
-            is4k: is4k,
+            is4k: version === '4k',
+            is3d: version === '3d',
           }
         )
         .getOne();
@@ -564,36 +585,34 @@ class AvailabilitySync {
         isMediaProcessing = true;
       }
 
-      // Set the non-4K or 4K media to deleted
+      // Set this version of the media to deleted
       // and change related columns to null if media
       // is not processing
-      media[is4k ? 'status4k' : 'status'] = MediaStatus.DELETED;
-      media[is4k ? 'serviceId4k' : 'serviceId'] = isMediaProcessing
-        ? media[is4k ? 'serviceId4k' : 'serviceId']
+      media[`status${version}`] = MediaStatus.DELETED;
+      media[`serviceId${version}`] = isMediaProcessing
+        ? media[`serviceId${version}`]
         : null;
-      media[is4k ? 'externalServiceId4k' : 'externalServiceId'] =
-        isMediaProcessing
-          ? media[is4k ? 'externalServiceId4k' : 'externalServiceId']
-          : null;
-      media[is4k ? 'externalServiceSlug4k' : 'externalServiceSlug'] =
-        isMediaProcessing
-          ? media[is4k ? 'externalServiceSlug4k' : 'externalServiceSlug']
-          : null;
+      media[`externalServiceId${version}`] = isMediaProcessing
+        ? media[`externalServiceId${version}`]
+        : null;
+      media[`externalServiceSlug${version}`] = isMediaProcessing
+        ? media[`externalServiceSlug${version}`]
+        : null;
       if (mediaServerType === MediaServerType.PLEX) {
-        media[is4k ? 'ratingKey4k' : 'ratingKey'] = isMediaProcessing
-          ? media[is4k ? 'ratingKey4k' : 'ratingKey']
+        media[`ratingKey${version}`] = isMediaProcessing
+          ? media[`ratingKey${version}`]
           : null;
       } else if (
-        mediaServerType === MediaServerType.JELLYFIN ||
-        mediaServerType === MediaServerType.EMBY
+        version !== '3d' &&
+        (mediaServerType === MediaServerType.JELLYFIN ||
+          mediaServerType === MediaServerType.EMBY)
       ) {
-        media[is4k ? 'jellyfinMediaId4k' : 'jellyfinMediaId'] =
-          isMediaProcessing
-            ? media[is4k ? 'jellyfinMediaId4k' : 'jellyfinMediaId']
-            : null;
+        media[`jellyfinMediaId${version}`] = isMediaProcessing
+          ? media[`jellyfinMediaId${version}`]
+          : null;
       }
       logger.debug(
-        `The ${is4k ? '4K' : 'non-4K'} ${
+        `The ${versionNames[version]} ${
           media.mediaType === 'movie' ? 'movie' : 'show'
         } [TMDB ID ${media.tmdbId}] was not found in any ${
           media.mediaType === 'movie' ? 'Radarr' : 'Sonarr'
@@ -610,7 +629,7 @@ class AvailabilitySync {
       await mediaRepository.save(media);
     } catch (ex) {
       logger.debug(
-        `Failure updating the ${is4k ? '4K' : 'non-4K'} ${
+        `Failure updating the ${versionNames[version]} ${
           media.mediaType === 'tv' ? 'show' : 'movie'
         } [TMDB ID ${media.tmdbId}].`,
         {
@@ -692,21 +711,26 @@ class AvailabilitySync {
 
   private async mediaExistsInRadarr(
     media: Media,
-    is4k: boolean
+    version: MediaVersion
   ): Promise<boolean> {
     let existsInRadarr = false;
+    const externalServiceId = media[`externalServiceId${version}`];
 
     const hasSameServerInBothModes = this.radarrServers.some((a) =>
       this.radarrServers.some(
         (b) =>
-          a.is4k !== b.is4k && a.hostname === b.hostname && a.port === b.port
+          !a.is3d &&
+          !b.is3d &&
+          a.is4k !== b.is4k &&
+          a.hostname === b.hostname &&
+          a.port === b.port
       )
     );
 
     // Check for availability in all of the available radarr servers
     // If any find the media, we will assume the media exists
     for (const server of this.radarrServers.filter(
-      (server) => server.is4k === is4k
+      (server) => getVersion(server) === version
     )) {
       const radarrAPI = new RadarrAPI({
         apiKey: server.apiKey,
@@ -716,16 +740,8 @@ class AvailabilitySync {
       try {
         let radarr: RadarrMovie | undefined;
 
-        if (media.externalServiceId && !is4k) {
-          radarr = await radarrAPI.getMovie({
-            id: media.externalServiceId,
-          });
-        }
-
-        if (media.externalServiceId4k && is4k) {
-          radarr = await radarrAPI.getMovie({
-            id: media.externalServiceId4k,
-          });
+        if (externalServiceId) {
+          radarr = await radarrAPI.getMovie({ id: externalServiceId });
         }
 
         if (radarr && radarr.tmdbId !== media.tmdbId) {
@@ -738,9 +754,13 @@ class AvailabilitySync {
           const is4kMovie =
             resolution?.length === 2 && Number(resolution[0]) >= 2000;
 
-          if (hasSameServerInBothModes && resolution?.length === 2) {
+          if (
+            version !== '3d' &&
+            hasSameServerInBothModes &&
+            resolution?.length === 2
+          ) {
             // Same server in both modes then use resolution to distinguish
-            existsInRadarr = is4k ? is4kMovie : !is4kMovie;
+            existsInRadarr = version === '4k' ? is4kMovie : !is4kMovie;
           } else {
             // One server type and if file exists, count it
             existsInRadarr = true;
@@ -750,7 +770,7 @@ class AvailabilitySync {
         if (!ex.message.includes('404')) {
           existsInRadarr = true;
           logger.debug(
-            `Failure retrieving the ${is4k ? '4K' : 'non-4K'} movie [TMDB ID ${
+            `Failure retrieving the ${versionNames[version]} movie [TMDB ID ${
               media.tmdbId
             }] from Radarr.`,
             {
@@ -1043,6 +1063,13 @@ class AvailabilitySync {
     }
 
     return { hasTier, verified };
+  }
+
+  private async movie3dExistsInPlex(media: Media): Promise<boolean> {
+    return (
+      !!media.ratingKey3d &&
+      (await this.probePlexRatingKey(media, media.ratingKey3d)) !== 'missing'
+    );
   }
 
   private async mediaExistsInPlex(

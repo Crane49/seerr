@@ -3,6 +3,7 @@ import type {
   ServiceCommonServer,
   ServiceCommonServerWithDetails,
 } from '@server/interfaces/api/serviceInterfaces';
+import { isSameVersion } from '@server/utils/mediaVersion';
 import useSWR from 'swr';
 
 interface OverrideStatus {
@@ -28,7 +29,7 @@ const useRequestOverride = (request: MediaRequest): OverrideStatus => {
   }
 
   const defaultServer = allServers.find(
-    (server) => server.is4k === request.is4k && server.isDefault
+    (server) => isSameVersion(server, request) && server.isDefault
   );
 
   const activeServer = allServers.find(

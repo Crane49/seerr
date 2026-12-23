@@ -79,6 +79,7 @@ overrideRuleRoutes.post<
   {
     mediaType: MediaType;
     is4k: boolean;
+    is3d?: boolean;
     tmdbId: number;
     requestUser: number;
     requestId: number | null;
@@ -176,6 +177,7 @@ overrideRuleRoutes.post<
       const overrideRulesResult: OverrideRulesResult = await overrideRules({
         mediaType: req.body.mediaType,
         is4k: req.body.is4k,
+        is3d: req.body.is3d,
         tmdbMedia,
         requestUser: ruleUser,
         tags: req.body.tags,

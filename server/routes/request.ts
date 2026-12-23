@@ -27,6 +27,7 @@ import { Permission } from '@server/lib/permissions';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import { isAuthenticated } from '@server/middleware/auth';
+import { versionKey } from '@server/utils/mediaVersion';
 import requestLock, {
   mediaKey,
   mediaLock,
@@ -143,7 +144,7 @@ requestRoutes.get<Record<string, unknown>, RequestResultsResponse>(
           requestStatus: statusFilter,
         })
         .andWhere(
-          '((request.is4k = false AND media.status IN (:...mediaStatus)) OR (request.is4k = true AND media.status4k IN (:...mediaStatus)))',
+          '((request.is4k = false AND request.is3d = false AND media.status IN (:...mediaStatus)) OR (request.is4k = true AND media.status4k IN (:...mediaStatus)) OR (request.is3d = true AND media.status3d IN (:...mediaStatus)))',
           {
             mediaStatus: mediaStatusFilter,
           }
@@ -258,9 +259,7 @@ requestRoutes.get<Record<string, unknown>, RequestResultsResponse>(
                 ...r,
                 // check if the radarr server for this request is configured
                 canRemove: radarrServers.some(
-                  (server) =>
-                    server.id ===
-                    (r.is4k ? r.media.serviceId4k : r.media.serviceId)
+                  (server) => server.id === r.media[versionKey('serviceId', r)]
                 ),
               };
             }
@@ -392,7 +391,7 @@ requestRoutes.get('/count', async (_req, res, next) => {
         requestStatus: MediaRequestStatus.APPROVED,
       })
       .andWhere(
-        '((request.is4k = false AND media.status != :availableStatus) OR (request.is4k = true AND media.status4k != :availableStatus))',
+        '((request.is4k = false AND request.is3d = false AND media.status != :availableStatus) OR (request.is4k = true AND media.status4k != :availableStatus) OR (request.is3d = true AND media.status3d != :availableStatus))',
         {
           availableStatus: MediaStatus.AVAILABLE,
         }
@@ -404,7 +403,7 @@ requestRoutes.get('/count', async (_req, res, next) => {
         requestStatus: MediaRequestStatus.APPROVED,
       })
       .andWhere(
-        '((request.is4k = false AND media.status = :availableStatus) OR (request.is4k = true AND media.status4k = :availableStatus))',
+        '((request.is4k = false AND request.is3d = false AND media.status = :availableStatus) OR (request.is4k = true AND media.status4k = :availableStatus) OR (request.is3d = true AND media.status3d = :availableStatus))',
         {
           availableStatus: MediaStatus.AVAILABLE,
         }

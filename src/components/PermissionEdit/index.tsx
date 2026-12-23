@@ -50,6 +50,9 @@ export const messages = defineMessages('components.PermissionEdit', {
     'Grant permission to submit requests for 4K movies.',
   request4kTv: 'Request 4K Series',
   request4kTvDescription: 'Grant permission to submit requests for 4K series.',
+  request3d: 'Request 3D Movies',
+  request3dDescription:
+    'Grant permission to submit requests for 3D movies. Auto-Approve Movies also applies to them.',
   advancedrequest: 'Advanced Requests',
   advancedrequestDescription:
     'Grant permission to modify advanced media request options.',
@@ -318,6 +321,12 @@ export const PermissionEdit = ({
           ],
         },
       ],
+    },
+    {
+      id: 'request3d',
+      name: intl.formatMessage(messages.request3d),
+      description: intl.formatMessage(messages.request3dDescription),
+      permission: Permission.REQUEST_3D,
     },
     {
       id: 'manageissues',

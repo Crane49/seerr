@@ -10,11 +10,41 @@ import type {
 import BaseScanner from '@server/lib/scanners/baseScanner';
 import type { RadarrSettings } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
+import type { MediaVersion } from '@server/utils/mediaVersion';
+import { getVersion } from '@server/utils/mediaVersion';
 import { uniqWith } from 'lodash';
 
 type SyncStatus = StatusBase & {
   currentServer: RadarrSettings;
   servers: RadarrSettings[];
+};
+
+// What one run learned about the servers holding a version (standard, 4K or 3D)
+type VersionScan = {
+  scannedTmdbIds: Set<number>;
+  // Distinct from the scanned set, which also includes unmonitored titles.
+  processingTmdbIds: Set<number>;
+  didScan: boolean;
+  returnedEmpty: boolean;
+};
+
+const VERSIONS: MediaVersion[] = ['', '4k', '3d'];
+
+const VERSION_NAMES: Record<MediaVersion, string> = {
+  '': 'standard',
+  '4k': '4K',
+  '3d': '3D',
+};
+
+const newVersionScans = (): Record<MediaVersion, VersionScan> => {
+  const scan = (): VersionScan => ({
+    scannedTmdbIds: new Set(),
+    processingTmdbIds: new Set(),
+    didScan: false,
+    returnedEmpty: false,
+  });
+
+  return { '': scan(), '4k': scan(), '3d': scan() };
 };
 
 class RadarrScanner
@@ -25,15 +55,7 @@ class RadarrScanner
   private servers: RadarrSettings[];
   private currentServer: RadarrSettings;
   private radarrApi: RadarrAPI;
-  private scannedTmdbIds: Set<number> = new Set();
-  private scanned4kTmdbIds: Set<number> = new Set();
-  // Distinct from the scanned sets, which also include unmonitored titles.
-  private processingTmdbIds: Set<number> = new Set();
-  private processing4kTmdbIds: Set<number> = new Set();
-  private didScanStandard = false;
-  private didScan4k = false;
-  private serverReturnedEmpty = false;
-  private server4kReturnedEmpty = false;
+  private scans = newVersionScans();
 
   constructor() {
     super('Radarr Scan', { bundleSize: 50 });
@@ -52,14 +74,7 @@ class RadarrScanner
   public async run(): Promise<void> {
     const settings = getSettings();
     const sessionId = this.startRun();
-    this.scannedTmdbIds.clear();
-    this.scanned4kTmdbIds.clear();
-    this.processingTmdbIds.clear();
-    this.processing4kTmdbIds.clear();
-    this.didScanStandard = false;
-    this.didScan4k = false;
-    this.serverReturnedEmpty = false;
-    this.server4kReturnedEmpty = false;
+    this.scans = newVersionScans();
 
     try {
       this.servers = uniqWith(settings.radarr, (radarrA, radarrB) => {
@@ -85,19 +100,11 @@ class RadarrScanner
 
           this.items = await this.radarrApi.getMovies();
 
-          const server4k = this.enable4kMovie && server.is4k;
-          if (server4k) {
-            this.didScan4k = true;
-          } else {
-            this.didScanStandard = true;
-          }
+          const scan = this.scans[this.getServerVersion(server)];
+          scan.didScan = true;
 
           if (this.items.length === 0) {
-            if (server4k) {
-              this.server4kReturnedEmpty = true;
-            } else {
-              this.serverReturnedEmpty = true;
-            }
+            scan.returnedEmpty = true;
             this.log(
               `Radarr server ${server.name} returned no movies. Orphan cleanup for this profile type will be skipped.`,
               'warn'
@@ -114,34 +121,21 @@ class RadarrScanner
       // If any server is skipped, we can't distinguish truly orphaned media from
       // media that exists on an unscanned server (e.g. separate instances for
       // anime, regional content, or different languages).
-      const allStandardScanned = this.servers
-        .filter((s) => !this.enable4kMovie || !s.is4k)
-        .every((s) => s.syncEnabled);
-      const all4kScanned = this.servers
-        .filter((s) => this.enable4kMovie && s.is4k)
-        .every((s) => s.syncEnabled);
+      for (const version of VERSIONS) {
+        const scan = this.scans[version];
+        const allScanned = this.servers
+          .filter((server) => this.getServerVersion(server) === version)
+          .every((server) => server.syncEnabled);
 
-      if (!allStandardScanned) {
-        this.didScanStandard = false;
-      }
-      if (!all4kScanned) {
-        this.didScan4k = false;
+        if (!allScanned || scan.returnedEmpty) {
+          scan.didScan = false;
+        }
       }
 
-      if (this.serverReturnedEmpty) {
-        this.didScanStandard = false;
-      }
-      if (this.server4kReturnedEmpty) {
-        this.didScan4k = false;
-      }
+      await this.resolveStatusResets((media, version) => {
+        const { didScan, processingTmdbIds } = this.scans[version];
 
-      await this.resolveStatusResets((media, is4k) => {
-        const scanComplete = is4k ? this.didScan4k : this.didScanStandard;
-        const processingIds = is4k
-          ? this.processing4kTmdbIds
-          : this.processingTmdbIds;
-
-        return scanComplete && !processingIds.has(media.tmdbId);
+        return didScan && !processingTmdbIds.has(media.tmdbId);
       });
 
       await this.cleanupOrphanedMovies();
@@ -153,26 +147,26 @@ class RadarrScanner
     }
   }
 
+  private getServerVersion(server: RadarrSettings): MediaVersion {
+    const version = getVersion(server);
+
+    return version === '4k' && !this.enable4kMovie ? '' : version;
+  }
+
   private async processRadarrMovie(radarrMovie: RadarrMovie): Promise<void> {
-    const server4k = this.enable4kMovie && this.currentServer.is4k;
-    if (server4k) {
-      this.scanned4kTmdbIds.add(radarrMovie.tmdbId);
-    } else {
-      this.scannedTmdbIds.add(radarrMovie.tmdbId);
-    }
+    const version = this.getServerVersion(this.currentServer);
+    const scan = this.scans[version];
+    scan.scannedTmdbIds.add(radarrMovie.tmdbId);
 
     const processing = !radarrMovie.hasFile && radarrMovie.monitored;
     if (processing) {
-      if (server4k) {
-        this.processing4kTmdbIds.add(radarrMovie.tmdbId);
-      } else {
-        this.processingTmdbIds.add(radarrMovie.tmdbId);
-      }
+      scan.processingTmdbIds.add(radarrMovie.tmdbId);
     }
 
     try {
       await this.processMovie(radarrMovie.tmdbId, {
-        is4k: server4k,
+        is4k: version === '4k',
+        is3d: version === '3d',
         serviceId: this.currentServer.id,
         externalServiceId: radarrMovie.id,
         externalServiceSlug: radarrMovie.titleSlug,
@@ -190,11 +184,11 @@ class RadarrScanner
 
   private async existsInAnyServer(
     tmdbId: number,
-    is4k: boolean
+    version: MediaVersion
   ): Promise<boolean> {
     const servers = this.servers.filter(
       (server) =>
-        server.syncEnabled && (this.enable4kMovie && server.is4k) === is4k
+        server.syncEnabled && this.getServerVersion(server) === version
     );
 
     for (const server of servers) {
@@ -224,63 +218,49 @@ class RadarrScanner
   private async cleanupOrphanedMovies(): Promise<void> {
     const mediaRepository = getRepository(Media);
 
-    if (this.didScanStandard) {
-      const processingMovies = await mediaRepository.find({
-        where: { mediaType: MediaType.MOVIE, status: MediaStatus.PROCESSING },
-        relations: { requests: true },
-      });
+    for (const version of VERSIONS) {
+      const statusField = `status${version}` as const;
+      const { didScan, scannedTmdbIds } = this.scans[version];
 
-      for (const media of processingMovies) {
-        if (!this.scannedTmdbIds.has(media.tmdbId)) {
-          if (await this.existsInAnyServer(media.tmdbId, false)) {
-            continue;
-          }
-
-          media.status = MediaStatus.UNKNOWN;
-          await mediaRepository.save(media);
-          await this.declineOrphanedRequests(media, false);
+      if (!didScan) {
+        // Only worth a mention for versions that are in use
+        if (
+          version === '' ||
+          (version === '4k' ? this.enable4kMovie : this.enable3dMovie)
+        ) {
           this.log(
-            `Movie ${media.tmdbId} not found in any Radarr server. Status reset to UNKNOWN.`,
+            `Skipping orphaned ${VERSION_NAMES[version]} movie cleanup: no ${VERSION_NAMES[version]} Radarr servers were scanned.`,
             'info'
           );
         }
+        continue;
       }
-    } else {
-      this.log(
-        'Skipping orphaned movie cleanup: no standard Radarr servers were scanned.',
-        'info'
-      );
-    }
 
-    if (this.didScan4k) {
-      const processing4kMovies = await mediaRepository.find({
+      const processingMovies = await mediaRepository.find({
         where: {
           mediaType: MediaType.MOVIE,
-          status4k: MediaStatus.PROCESSING,
+          [statusField]: MediaStatus.PROCESSING,
         },
         relations: { requests: true },
       });
 
-      for (const media of processing4kMovies) {
-        if (!this.scanned4kTmdbIds.has(media.tmdbId)) {
-          if (await this.existsInAnyServer(media.tmdbId, true)) {
-            continue;
-          }
-
-          media.status4k = MediaStatus.UNKNOWN;
-          await mediaRepository.save(media);
-          await this.declineOrphanedRequests(media, true);
-          this.log(
-            `Movie ${media.tmdbId} not found in any 4K Radarr server. 4K status reset to UNKNOWN.`,
-            'info'
-          );
+      for (const media of processingMovies) {
+        if (scannedTmdbIds.has(media.tmdbId)) {
+          continue;
         }
+
+        if (await this.existsInAnyServer(media.tmdbId, version)) {
+          continue;
+        }
+
+        media[statusField] = MediaStatus.UNKNOWN;
+        await mediaRepository.save(media);
+        await this.declineOrphanedRequests(media, version);
+        this.log(
+          `Movie ${media.tmdbId} not found in any ${VERSION_NAMES[version]} Radarr server. Status reset to UNKNOWN.`,
+          'info'
+        );
       }
-    } else if (this.enable4kMovie) {
-      this.log(
-        'Skipping orphaned 4K movie cleanup: no 4K Radarr servers were scanned.',
-        'info'
-      );
     }
   }
 }

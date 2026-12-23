@@ -20,23 +20,39 @@ import type { RadarrSettings, SonarrSettings } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import { isAuthenticated } from '@server/middleware/auth';
+import type { VersionFlags } from '@server/utils/mediaVersion';
+import {
+  getVersion,
+  getVersionPrefix,
+  isSameVersion,
+  versionKey,
+} from '@server/utils/mediaVersion';
 import { Router } from 'express';
 import type { FindOneOptions } from 'typeorm';
 import { EntityNotFoundError, In, IsNull, Not } from 'typeorm';
 
 const mediaRoutes = Router();
 
+/** Reads the version a request is about from its query or body. */
+const parseVersion = (params: {
+  is4k?: unknown;
+  is3d?: unknown;
+}): VersionFlags => ({
+  is4k: String(params.is4k) === 'true',
+  is3d: String(params.is3d) === 'true',
+});
+
 const findServiceSettings = (
   media: Media,
-  is4k: boolean
+  version: VersionFlags
 ): RadarrSettings | SonarrSettings | undefined => {
   const settings = getSettings();
   const servers: (RadarrSettings | SonarrSettings)[] =
     media.mediaType === MediaType.MOVIE ? settings.radarr : settings.sonarr;
   const defaultServer = servers.find(
-    (server) => server.isDefault && server.is4k === is4k
+    (server) => server.isDefault && isSameVersion(server, version)
   );
-  const specificServiceId = is4k ? media.serviceId4k : media.serviceId;
+  const specificServiceId = media[versionKey('serviceId', version)];
 
   if (
     specificServiceId != null &&
@@ -234,7 +250,7 @@ mediaRoutes.get<{ id: string }, MediaFilesResponse>(
       });
       const serviceSettings = findServiceSettings(
         media,
-        String(req.query.is4k) === 'true'
+        parseVersion(req.query)
       );
 
       if (!serviceSettings) {
@@ -262,7 +278,7 @@ mediaRoutes.get<{ id: string }, MediaFilesResponse>(
 mediaRoutes.post<
   { id: string },
   ReplaceMediaFileResponse,
-  { fileId: number; is4k?: boolean }
+  { fileId: number; is4k?: boolean; is3d?: boolean }
 >(
   '/:id/replace',
   isAuthenticated(Permission.MANAGE_REQUESTS),
@@ -272,8 +288,8 @@ mediaRoutes.post<
       const media = await mediaRepository.findOneOrFail({
         where: { id: Number(req.params.id) },
       });
-      const is4k = req.body.is4k === true;
-      const serviceSettings = findServiceSettings(media, is4k);
+      const version = parseVersion(req.body);
+      const serviceSettings = findServiceSettings(media, version);
 
       if (!serviceSettings) {
         return next({ status: 409, message: 'No server configured.' });
@@ -302,25 +318,24 @@ mediaRoutes.post<
 
       // The scanners never downgrade an available title, so it is done here.
       // They will mark it as available again once the new file is imported.
-      const statusKey = is4k ? 'status4k' : 'status';
-      const downgrade = (entity: Media | Season, hasOtherFiles: boolean) => {
-        if (
-          entity[statusKey] === MediaStatus.AVAILABLE ||
-          entity[statusKey] === MediaStatus.PARTIALLY_AVAILABLE
-        ) {
-          entity[statusKey] = hasOtherFiles
+      const downgrade = (status: MediaStatus, hasOtherFiles: boolean) =>
+        status === MediaStatus.AVAILABLE ||
+        status === MediaStatus.PARTIALLY_AVAILABLE
+          ? hasOtherFiles
             ? MediaStatus.PARTIALLY_AVAILABLE
-            : MediaStatus.PROCESSING;
-        }
-      };
+            : MediaStatus.PROCESSING
+          : status;
+      const statusKey = versionKey('status', version);
+      // Seasons have no 3D status
+      const seasonStatusKey = version.is4k ? 'status4k' : 'status';
       const otherFiles = files.filter(({ id }) => id !== file.id);
       const season = media.seasons?.find(
         ({ seasonNumber }) => seasonNumber === file.seasonNumber
       );
 
       if (season) {
-        downgrade(
-          season,
+        season[seasonStatusKey] = downgrade(
+          season[seasonStatusKey],
           otherFiles.some(
             ({ seasonNumber }) => seasonNumber === file.seasonNumber
           )
@@ -328,7 +343,7 @@ mediaRoutes.post<
       }
       // Specials don't count towards the availability of a series
       if (file.seasonNumber !== 0) {
-        downgrade(media, otherFiles.length > 0);
+        media[statusKey] = downgrade(media[statusKey], otherFiles.length > 0);
       }
       await mediaRepository.save(media);
 
@@ -368,11 +383,17 @@ mediaRoutes.post<
       return next({ status: 404, message: 'Media does not exist.' });
     }
 
-    const is4k = String(req.body.is4k) === 'true';
+    const version = parseVersion(req.body);
+    const { is4k } = version;
+    const statusKey = versionKey('status', version);
+
+    if (version.is3d && media.mediaType !== MediaType.MOVIE) {
+      return next({ status: 400, message: 'Only movies have a 3D status.' });
+    }
 
     switch (req.params.status) {
       case 'available':
-        media[is4k ? 'status4k' : 'status'] = MediaStatus.AVAILABLE;
+        media[statusKey] = MediaStatus.AVAILABLE;
 
         if (media.mediaType === MediaType.TV) {
           const expectedSeasons = req.body.seasons ?? [];
@@ -401,16 +422,16 @@ mediaRoutes.post<
             message: 'Only series can be set to be partially available',
           });
         }
-        media[is4k ? 'status4k' : 'status'] = MediaStatus.PARTIALLY_AVAILABLE;
+        media[statusKey] = MediaStatus.PARTIALLY_AVAILABLE;
         break;
       case 'processing':
-        media[is4k ? 'status4k' : 'status'] = MediaStatus.PROCESSING;
+        media[statusKey] = MediaStatus.PROCESSING;
         break;
       case 'pending':
-        media[is4k ? 'status4k' : 'status'] = MediaStatus.PENDING;
+        media[statusKey] = MediaStatus.PENDING;
         break;
       case 'unknown':
-        media[is4k ? 'status4k' : 'status'] = MediaStatus.UNKNOWN;
+        media[statusKey] = MediaStatus.UNKNOWN;
     }
 
     await mediaRepository.save(media);
@@ -462,13 +483,13 @@ mediaRoutes.delete(
         where: { id: Number(req.params.id) },
       });
 
-      const is4k = String(req.query.is4k) === 'true';
+      const version = parseVersion(req.query);
       const isMovie = media.mediaType === MediaType.MOVIE;
 
-      const serviceSettings = findServiceSettings(media, is4k);
+      const serviceSettings = findServiceSettings(media, version);
 
       if (!serviceSettings) {
-        const arrName = `${is4k ? '4K ' : ''}${isMovie ? 'Radarr' : 'Sonarr'}`;
+        const arrName = `${getVersionPrefix(version)}${isMovie ? 'Radarr' : 'Sonarr'}`;
         logger.info(
           `There is no default ${arrName} server configured. Did you set any of your ${arrName} servers as default?`,
           {
@@ -501,12 +522,12 @@ mediaRoutes.delete(
         await (service as SonarrAPI).removeSeries(await findTvdbId(media));
 
         for (const season of media.seasons) {
-          season[is4k ? 'status4k' : 'status'] = MediaStatus.DELETED;
+          season[version.is4k ? 'status4k' : 'status'] = MediaStatus.DELETED;
         }
       }
 
-      media[is4k ? 'status4k' : 'status'] = MediaStatus.DELETED;
-      media.resetServiceData(is4k);
+      media[versionKey('status', version)] = MediaStatus.DELETED;
+      media.resetServiceData(getVersion(version));
       await mediaRepository.save(media);
 
       return res.status(204).send();

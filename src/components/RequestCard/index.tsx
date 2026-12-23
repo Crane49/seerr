@@ -27,6 +27,7 @@ import type { MediaRequest } from '@server/entity/MediaRequest';
 import type { NonFunctionProperties } from '@server/interfaces/api/common';
 import type { MovieDetails } from '@server/models/Movie';
 import type { TvDetails } from '@server/models/Tv';
+import { versionKey } from '@server/utils/mediaVersion';
 import axios from 'axios';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
@@ -71,17 +72,17 @@ const RequestCardError = ({ requestData }: RequestCardErrorProps) => {
   const { hasPermission } = useUser();
   const intl = useIntl();
 
-  const { mediaUrl: plexUrl, mediaUrl4k: plexUrl4k } = useDeepLinks({
+  const deepLinks = useDeepLinks({
     mediaUrl: requestData?.media?.mediaUrl,
     mediaUrl4k: requestData?.media?.mediaUrl4k,
+    mediaUrl3d: requestData?.media?.mediaUrl3d,
     iOSPlexUrl: requestData?.media?.iOSPlexUrl,
     iOSPlexUrl4k: requestData?.media?.iOSPlexUrl4k,
+    iOSPlexUrl3d: requestData?.media?.iOSPlexUrl3d,
   });
 
   const requestDownloadStatus = getRequestDownloadStatus(
-    requestData?.media?.[
-      requestData?.is4k ? 'downloadStatus4k' : 'downloadStatus'
-    ],
+    requestData?.media?.[versionKey('downloadStatus', requestData)],
     requestData?.type === 'tv'
       ? (requestData?.seasons ?? []).map((season) => season.seasonNumber)
       : []
@@ -157,20 +158,17 @@ const RequestCardError = ({ requestData }: RequestCardErrorProps) => {
                   ) : (
                     <StatusBadge
                       status={
-                        requestData.media[
-                          requestData.is4k ? 'status4k' : 'status'
-                        ]
+                        requestData.media[versionKey('status', requestData)]
                       }
                       downloadItem={requestDownloadStatus}
                       title={intl.formatMessage(messages.unknowntitle)}
                       inProgress={requestDownloadStatus.length > 0}
                       is4k={requestData.is4k}
+                      is3d={requestData.is3d}
                       mediaType={requestData.type}
-                      plexUrl={requestData.is4k ? plexUrl4k : plexUrl}
+                      plexUrl={deepLinks[versionKey('mediaUrl', requestData)]}
                       serviceUrl={
-                        requestData.is4k
-                          ? requestData.media.serviceUrl4k
-                          : requestData.media.serviceUrl
+                        requestData.media[versionKey('serviceUrl', requestData)]
                       }
                     />
                   )}
@@ -249,17 +247,20 @@ const RequestCard = ({ request, onTitleData }: RequestCardProps) => {
         {
           downloadStatus: request.media.downloadStatus,
           downloadStatus4k: request.media.downloadStatus4k,
+          downloadStatus3d: request.media.downloadStatus3d,
         },
         15000
       ),
     }
   );
 
-  const { mediaUrl: plexUrl, mediaUrl4k: plexUrl4k } = useDeepLinks({
+  const deepLinks = useDeepLinks({
     mediaUrl: requestData?.media?.mediaUrl,
     mediaUrl4k: requestData?.media?.mediaUrl4k,
+    mediaUrl3d: requestData?.media?.mediaUrl3d,
     iOSPlexUrl: requestData?.media?.iOSPlexUrl,
     iOSPlexUrl4k: requestData?.media?.iOSPlexUrl4k,
+    iOSPlexUrl3d: requestData?.media?.iOSPlexUrl3d,
   });
 
   const modifyRequest = async (type: 'approve' | 'decline') => {
@@ -326,7 +327,7 @@ const RequestCard = ({ request, onTitleData }: RequestCardProps) => {
   }
 
   const requestDownloadStatus = getRequestDownloadStatus(
-    requestData.media[requestData.is4k ? 'downloadStatus4k' : 'downloadStatus'],
+    requestData.media[versionKey('downloadStatus', requestData)],
     requestData.type === 'tv'
       ? requestData.seasons.map((season) => season.seasonNumber)
       : []
@@ -339,6 +340,7 @@ const RequestCard = ({ request, onTitleData }: RequestCardProps) => {
         tmdbId={request.media.tmdbId}
         type={request.type}
         is4k={request.is4k}
+        is3d={request.is3d}
         editRequest={request}
         onCancel={() => setShowEditModal(false)}
         onComplete={() => {
@@ -449,7 +451,7 @@ const RequestCard = ({ request, onTitleData }: RequestCardProps) => {
                 {intl.formatMessage(globalMessages.failed)}
               </Badge>
             ) : requestData.status === MediaRequestStatus.PENDING &&
-              requestData.media[requestData.is4k ? 'status4k' : 'status'] ===
+              requestData.media[versionKey('status', requestData)] ===
                 MediaStatus.DELETED ? (
               <Badge
                 badgeType="warning"
@@ -459,20 +461,17 @@ const RequestCard = ({ request, onTitleData }: RequestCardProps) => {
               </Badge>
             ) : (
               <StatusBadge
-                status={
-                  requestData.media[requestData.is4k ? 'status4k' : 'status']
-                }
+                status={requestData.media[versionKey('status', requestData)]}
                 downloadItem={requestDownloadStatus}
                 title={isMovie(title) ? title.title : title.name}
                 inProgress={requestDownloadStatus.length > 0}
                 is4k={requestData.is4k}
+                is3d={requestData.is3d}
                 tmdbId={requestData.media.tmdbId}
                 mediaType={requestData.type}
-                plexUrl={requestData.is4k ? plexUrl4k : plexUrl}
+                plexUrl={deepLinks[versionKey('mediaUrl', requestData)]}
                 serviceUrl={
-                  requestData.is4k
-                    ? requestData.media.serviceUrl4k
-                    : requestData.media.serviceUrl
+                  requestData.media[versionKey('serviceUrl', requestData)]
                 }
               />
             )}

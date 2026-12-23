@@ -8,6 +8,8 @@ import { MediaRequest } from '@server/entity/MediaRequest';
 import Season from '@server/entity/Season';
 import SeasonRequest from '@server/entity/SeasonRequest';
 import logger from '@server/logger';
+import type { MediaVersion } from '@server/utils/mediaVersion';
+import { versionKey } from '@server/utils/mediaVersion';
 import { withNestedTransaction } from '@server/utils/nestedTransaction';
 import type {
   EntityManager,
@@ -21,7 +23,7 @@ export class MediaSubscriber implements EntitySubscriberInterface<Media> {
   private async completePendingRequests(
     manager: EntityManager,
     event: Media,
-    is4k: boolean
+    version: MediaVersion
   ) {
     const requestRepository = manager.getRepository(MediaRequest);
 
@@ -29,7 +31,8 @@ export class MediaSubscriber implements EntitySubscriberInterface<Media> {
       where: {
         media: { id: event.id },
         status: MediaRequestStatus.PENDING,
-        is4k,
+        is4k: version === '4k',
+        is3d: version === '3d',
       },
     });
 
@@ -47,7 +50,7 @@ export class MediaSubscriber implements EntitySubscriberInterface<Media> {
     manager: EntityManager,
     event: Media,
     databaseEvent: Media,
-    is4k: boolean
+    version: MediaVersion
   ) {
     const requestRepository = manager.getRepository(MediaRequest);
     const seasonRequestRepository = manager.getRepository(SeasonRequest);
@@ -59,7 +62,8 @@ export class MediaSubscriber implements EntitySubscriberInterface<Media> {
       where: {
         media: { id: event.id },
         status: In([MediaRequestStatus.APPROVED, MediaRequestStatus.FAILED]),
-        is4k,
+        is4k: version === '4k',
+        is3d: version === '3d',
       },
     });
 
@@ -72,10 +76,8 @@ export class MediaSubscriber implements EntitySubscriberInterface<Media> {
         let shouldComplete = false;
 
         if (
-          (event[request.is4k ? 'status4k' : 'status'] ===
-            MediaStatus.AVAILABLE ||
-            event[request.is4k ? 'status4k' : 'status'] ===
-              MediaStatus.DELETED) &&
+          (event[versionKey('status', request)] === MediaStatus.AVAILABLE ||
+            event[versionKey('status', request)] === MediaStatus.DELETED) &&
           event.mediaType === MediaType.MOVIE
         ) {
           shouldComplete = true;
@@ -162,55 +164,34 @@ export class MediaSubscriber implements EntitySubscriberInterface<Media> {
       return;
     }
 
-    // After the update so request subscribers read the media as available
-    try {
-      if (
-        event.entity.status === MediaStatus.AVAILABLE &&
-        event.databaseEntity.status === MediaStatus.PENDING
-      ) {
-        await withNestedTransaction(event.manager, async (manager) => {
-          await this.completePendingRequests(
-            manager,
-            event.entity as Media,
-            false
-          );
-        });
-      }
-    } catch (e) {
-      logger.error(
-        'Error while completing pending requests in afterUpdate subscriber',
-        {
-          label: 'Media',
-          mediaId: event.entity.id,
-          is4k: false,
-          errorMessage: e instanceof Error ? e.message : String(e),
-        }
-      );
-    }
+    const versions: MediaVersion[] = ['', '4k', '3d'];
 
-    try {
-      if (
-        event.entity.status4k === MediaStatus.AVAILABLE &&
-        event.databaseEntity.status4k === MediaStatus.PENDING
-      ) {
-        await withNestedTransaction(event.manager, async (manager) => {
-          await this.completePendingRequests(
-            manager,
-            event.entity as Media,
-            true
-          );
-        });
-      }
-    } catch (e) {
-      logger.error(
-        'Error while completing pending requests in afterUpdate subscriber',
-        {
-          label: 'Media',
-          mediaId: event.entity.id,
-          is4k: true,
-          errorMessage: e instanceof Error ? e.message : String(e),
+    // After the update so request subscribers read the media as available
+    for (const version of versions) {
+      try {
+        if (
+          event.entity[`status${version}`] === MediaStatus.AVAILABLE &&
+          event.databaseEntity[`status${version}`] === MediaStatus.PENDING
+        ) {
+          await withNestedTransaction(event.manager, async (manager) => {
+            await this.completePendingRequests(
+              manager,
+              event.entity as Media,
+              version
+            );
+          });
         }
-      );
+      } catch (e) {
+        logger.error(
+          'Error while completing pending requests in afterUpdate subscriber',
+          {
+            label: 'Media',
+            mediaId: event.entity.id,
+            version: version || 'standard',
+            errorMessage: e instanceof Error ? e.message : String(e),
+          }
+        );
+      }
     }
 
     const validStatuses = [
@@ -219,71 +200,47 @@ export class MediaSubscriber implements EntitySubscriberInterface<Media> {
       MediaStatus.DELETED,
     ];
 
-    const seasonStatusCheck = (is4k: boolean) => {
-      return event.entity?.seasons?.some((season: Season, index: number) => {
+    // Seasons have no 3D status
+    const seasonStatusCheck = (version: MediaVersion) =>
+      version !== '3d' &&
+      event.entity?.seasons?.some((season: Season, index: number) => {
         const previousSeason = event.databaseEntity.seasons[index];
 
         return (
-          season[is4k ? 'status4k' : 'status'] !==
-          previousSeason?.[is4k ? 'status4k' : 'status']
+          season[`status${version}`] !== previousSeason?.[`status${version}`]
         );
       });
-    };
 
-    try {
-      if (
-        (event.entity.status !== event.databaseEntity?.status ||
-          (event.entity.mediaType === MediaType.TV &&
-            seasonStatusCheck(false))) &&
-        validStatuses.includes(event.entity.status)
-      ) {
-        await withNestedTransaction(event.manager, async (manager) => {
-          await this.updateRelatedMediaRequest(
-            manager,
-            event.entity as Media,
-            event.databaseEntity as Media,
-            false
-          );
-        });
-      }
-    } catch (e) {
-      logger.error(
-        'Error while updating related requests in afterUpdate subscriber',
-        {
-          label: 'Media',
-          mediaId: event.entity.id,
-          is4k: false,
-          errorMessage: e instanceof Error ? e.message : String(e),
-        }
-      );
-    }
+    for (const version of versions) {
+      const status = event.entity[`status${version}`];
 
-    try {
-      if (
-        (event.entity.status4k !== event.databaseEntity?.status4k ||
-          (event.entity.mediaType === MediaType.TV &&
-            seasonStatusCheck(true))) &&
-        validStatuses.includes(event.entity.status4k)
-      ) {
-        await withNestedTransaction(event.manager, async (manager) => {
-          await this.updateRelatedMediaRequest(
-            manager,
-            event.entity as Media,
-            event.databaseEntity as Media,
-            true
-          );
-        });
-      }
-    } catch (e) {
-      logger.error(
-        'Error while updating related requests in afterUpdate subscriber',
-        {
-          label: 'Media',
-          mediaId: event.entity.id,
-          is4k: true,
-          errorMessage: e instanceof Error ? e.message : String(e),
+      try {
+        if (
+          (status !== event.databaseEntity[`status${version}`] ||
+            (event.entity.mediaType === MediaType.TV &&
+              seasonStatusCheck(version))) &&
+          validStatuses.includes(status)
+        ) {
+          await withNestedTransaction(event.manager, async (manager) => {
+            await this.updateRelatedMediaRequest(
+              manager,
+              event.entity as Media,
+              event.databaseEntity as Media,
+              version
+            );
+          });
         }
-      );
+      } catch (e) {
+        logger.error(
+          'Error while updating related requests in afterUpdate subscriber',
+          {
+            label: 'Media',
+            mediaId: event.entity.id,
+            version: version || 'standard',
+            errorMessage: e instanceof Error ? e.message : String(e),
+          }
+        );
+      }
     }
   }
 

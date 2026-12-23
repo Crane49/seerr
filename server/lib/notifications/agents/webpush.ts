@@ -10,6 +10,7 @@ import type { NotificationAgentConfig } from '@server/lib/settings';
 import { NotificationAgentKey, getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import type { AvailableLocale } from '@server/types/languages';
+import { getVersionPrefix } from '@server/utils/mediaVersion';
 import webpush from 'web-push';
 import { Notification, shouldSendAdminNotification } from '..';
 import type { NotificationAgent, NotificationPayload } from './agent';
@@ -80,8 +81,7 @@ class WebPushAgent
         ? intl.formatMessage(globalMessages.movie)
         : intl.formatMessage(globalMessages.series)
       : undefined;
-    const is4k = payload.request?.is4k;
-    const quality = is4k ? '4K ' : '';
+    const quality = getVersionPrefix(payload.request);
 
     const issueType = payload.issue
       ? payload.issue.issueType !== IssueType.OTHER

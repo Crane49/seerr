@@ -14,6 +14,7 @@ import { useIntl } from 'react-intl';
 const messages = defineMessages('components.StatusBadge', {
   status: '{status}',
   status4k: '4K {status}',
+  status3d: '3D {status}',
   playonplex: 'Play on {mediaServerName}',
   openinarr: 'Open in {arr}',
   managemedia: 'Manage {mediaType}',
@@ -25,6 +26,7 @@ interface StatusBadgeProps {
   status?: MediaStatus;
   downloadItem?: DownloadingItem[];
   is4k?: boolean;
+  is3d?: boolean;
   inProgress?: boolean;
   plexUrl?: string;
   serviceUrl?: string;
@@ -38,6 +40,7 @@ const StatusBadge = ({
   status,
   downloadItem = [],
   is4k = false,
+  is3d = false,
   inProgress = false,
   plexUrl,
   serviceUrl,
@@ -50,6 +53,12 @@ const StatusBadge = ({
   const { hasPermission } = useUser();
   const settings = useSettings();
 
+  const statusMessage = is3d
+    ? messages.status3d
+    : is4k
+      ? messages.status4k
+      : messages.status;
+
   let mediaLink: string | undefined;
   let mediaLinkDescription: string | undefined;
 
@@ -61,23 +70,26 @@ const StatusBadge = ({
     mediaType &&
     plexUrl &&
     hasPermission(
-      is4k
-        ? [
-            Permission.REQUEST_4K,
-            mediaType === 'movie'
-              ? Permission.REQUEST_4K_MOVIE
-              : Permission.REQUEST_4K_TV,
-          ]
-        : [
-            Permission.REQUEST,
-            mediaType === 'movie'
-              ? Permission.REQUEST_MOVIE
-              : Permission.REQUEST_TV,
-          ],
+      is3d
+        ? [Permission.REQUEST_3D]
+        : is4k
+          ? [
+              Permission.REQUEST_4K,
+              mediaType === 'movie'
+                ? Permission.REQUEST_4K_MOVIE
+                : Permission.REQUEST_4K_TV,
+            ]
+          : [
+              Permission.REQUEST,
+              mediaType === 'movie'
+                ? Permission.REQUEST_MOVIE
+                : Permission.REQUEST_TV,
+            ],
       {
         type: 'or',
       }
     ) &&
+    (!is3d || settings.currentSettings.movie3dEnabled) &&
     (!is4k ||
       (mediaType === 'movie'
         ? settings.currentSettings.movie4kEnabled
@@ -131,6 +143,7 @@ const StatusBadge = ({
               downloadItem={status}
               title={Array.isArray(title) ? title[index] : title}
               is4k={is4k}
+              is3d={is3d}
             />
           </li>
         ))}
@@ -180,14 +193,11 @@ const StatusBadge = ({
               }`}
             >
               <span>
-                {intl.formatMessage(
-                  is4k ? messages.status4k : messages.status,
-                  {
-                    status: inProgress
-                      ? intl.formatMessage(globalMessages.processing)
-                      : intl.formatMessage(globalMessages.available),
-                  }
-                )}
+                {intl.formatMessage(statusMessage, {
+                  status: inProgress
+                    ? intl.formatMessage(globalMessages.processing)
+                    : intl.formatMessage(globalMessages.available),
+                })}
               </span>
               {inProgress && (
                 <>
@@ -245,14 +255,11 @@ const StatusBadge = ({
               }`}
             >
               <span>
-                {intl.formatMessage(
-                  is4k ? messages.status4k : messages.status,
-                  {
-                    status: inProgress
-                      ? intl.formatMessage(globalMessages.processing)
-                      : intl.formatMessage(globalMessages.partiallyavailable),
-                  }
-                )}
+                {intl.formatMessage(statusMessage, {
+                  status: inProgress
+                    ? intl.formatMessage(globalMessages.processing)
+                    : intl.formatMessage(globalMessages.partiallyavailable),
+                })}
               </span>
               {inProgress && (
                 <>
@@ -310,14 +317,11 @@ const StatusBadge = ({
               }`}
             >
               <span>
-                {intl.formatMessage(
-                  is4k ? messages.status4k : messages.status,
-                  {
-                    status: inProgress
-                      ? intl.formatMessage(globalMessages.processing)
-                      : intl.formatMessage(globalMessages.requested),
-                  }
-                )}
+                {intl.formatMessage(statusMessage, {
+                  status: inProgress
+                    ? intl.formatMessage(globalMessages.processing)
+                    : intl.formatMessage(globalMessages.requested),
+                })}
               </span>
               {inProgress && (
                 <>
@@ -354,7 +358,7 @@ const StatusBadge = ({
       return (
         <Tooltip content={mediaLinkDescription}>
           <Badge badgeType="warning" href={mediaLink}>
-            {intl.formatMessage(is4k ? messages.status4k : messages.status, {
+            {intl.formatMessage(statusMessage, {
               status: intl.formatMessage(globalMessages.pending),
             })}
           </Badge>
@@ -365,7 +369,7 @@ const StatusBadge = ({
       return (
         <Tooltip content={mediaLinkDescription}>
           <Badge badgeType="danger" href={mediaLink}>
-            {intl.formatMessage(is4k ? messages.status4k : messages.status, {
+            {intl.formatMessage(statusMessage, {
               status:
                 statusLabelOverride ??
                 intl.formatMessage(globalMessages.blocklisted),
@@ -399,14 +403,11 @@ const StatusBadge = ({
               }`}
             >
               <span>
-                {intl.formatMessage(
-                  is4k ? messages.status4k : messages.status,
-                  {
-                    status: inProgress
-                      ? intl.formatMessage(globalMessages.processing)
-                      : intl.formatMessage(globalMessages.deleted),
-                  }
-                )}
+                {intl.formatMessage(statusMessage, {
+                  status: inProgress
+                    ? intl.formatMessage(globalMessages.processing)
+                    : intl.formatMessage(globalMessages.deleted),
+                })}
               </span>
               {inProgress && (
                 <>

@@ -8,6 +8,7 @@ import type {
   MediaFilesResponse,
   ReplaceMediaFileResponse,
 } from '@server/interfaces/api/mediaInterfaces';
+import type { MediaVersion } from '@server/utils/mediaVersion';
 import axios from 'axios';
 import { useState } from 'react';
 import { useIntl } from 'react-intl';
@@ -16,6 +17,7 @@ import useSWR from 'swr';
 const messages = defineMessages('components.ReplaceFileModal', {
   replacemovie: 'Replace Movie',
   replacemovie4k: 'Replace 4K Movie',
+  replacemovie3d: 'Replace 3D Movie',
   replaceepisode: 'Replace an Episode',
   replaceepisode4k: 'Replace a 4K Episode',
   replacing: 'Replacing…',
@@ -41,19 +43,22 @@ const messages = defineMessages('components.ReplaceFileModal', {
 });
 
 /** The name of this action, for the buttons that open the modal. */
-export const getReplaceLabel = (mediaType: 'movie' | 'tv', is4k = false) => {
+export const getReplaceLabel = (
+  mediaType: 'movie' | 'tv',
+  version: MediaVersion = ''
+) => {
   if (mediaType === 'movie') {
-    return is4k ? messages.replacemovie4k : messages.replacemovie;
+    return messages[`replacemovie${version}`];
   }
 
-  return is4k ? messages.replaceepisode4k : messages.replaceepisode;
+  return version === '4k' ? messages.replaceepisode4k : messages.replaceepisode;
 };
 
 interface ReplaceFileModalProps {
   show: boolean;
   mediaId: number;
   mediaType: 'movie' | 'tv';
-  is4k?: boolean;
+  version?: MediaVersion;
   /** Preselects an episode, for example the one an issue was reported for. */
   seasonNumber?: number;
   episodeNumber?: number;
@@ -64,7 +69,7 @@ interface ReplaceFileModalProps {
 const ReplaceFileForm = ({
   mediaId,
   mediaType,
-  is4k = false,
+  version = '',
   seasonNumber,
   episodeNumber,
   onCancel,
@@ -76,7 +81,7 @@ const ReplaceFileForm = ({
   const [chosenSeason, setChosenSeason] = useState<number>();
   const [chosenFileId, setChosenFileId] = useState<number>();
   const { data, error } = useSWR<MediaFilesResponse>(
-    `/api/v1/media/${mediaId}/files?is4k=${is4k}`,
+    `/api/v1/media/${mediaId}/files?is4k=${version === '4k'}&is3d=${version === '3d'}`,
     { revalidateOnFocus: false, dedupingInterval: 0 }
   );
 
@@ -108,7 +113,11 @@ const ReplaceFileForm = ({
     try {
       const { data: result } = await axios.post<ReplaceMediaFileResponse>(
         `/api/v1/media/${mediaId}/replace`,
-        { fileId: selectedFile.id, is4k }
+        {
+          fileId: selectedFile.id,
+          is4k: version === '4k',
+          is3d: version === '3d',
+        }
       );
 
       const message = !result.searchStarted
@@ -133,14 +142,14 @@ const ReplaceFileForm = ({
 
   return (
     <Modal
-      title={intl.formatMessage(getReplaceLabel(mediaType, is4k))}
+      title={intl.formatMessage(getReplaceLabel(mediaType, version))}
       loading={!data && !error}
       backgroundClickable={!isReplacing}
       onCancel={onCancel}
       cancelButtonProps={{ disabled: isReplacing }}
       onOk={() => replaceFile()}
       okText={intl.formatMessage(
-        isReplacing ? messages.replacing : getReplaceLabel(mediaType, is4k)
+        isReplacing ? messages.replacing : getReplaceLabel(mediaType, version)
       )}
       okButtonType="danger"
       okDisabled={!selectedFile || isReplacing}

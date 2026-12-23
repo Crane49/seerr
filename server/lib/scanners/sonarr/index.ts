@@ -156,7 +156,8 @@ class SonarrScanner
         this.didScan4k = false;
       }
 
-      await this.resolveStatusResets((media, is4k, seasonNumber) => {
+      await this.resolveStatusResets((media, version, seasonNumber) => {
+        const is4k = version === '4k';
         const scanComplete = is4k ? this.didScan4k : this.didScanStandard;
         const failedToScan = [
           ...(is4k ? this.failed4kTvdbIds : this.failedTvdbIds),
@@ -351,7 +352,7 @@ class SonarrScanner
             }
           }
           await mediaRepository.save(media);
-          await this.declineOrphanedRequests(media, false);
+          await this.declineOrphanedRequests(media, '');
           this.log(
             `Show ${media.tmdbId} (tvdb: ${media.tvdbId}) not found in any Sonarr server. Status reset to UNKNOWN.`,
             'info'
@@ -388,7 +389,7 @@ class SonarrScanner
             }
           }
           await mediaRepository.save(media);
-          await this.declineOrphanedRequests(media, true);
+          await this.declineOrphanedRequests(media, '4k');
           this.log(
             `Show ${media.tmdbId} (tvdb: ${media.tvdbId}) not found in any 4K Sonarr server. 4K status reset to UNKNOWN.`,
             'info'

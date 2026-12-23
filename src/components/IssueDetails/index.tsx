@@ -31,6 +31,7 @@ import { MediaServerType, ServerType } from '@server/constants/server';
 import type Issue from '@server/entity/Issue';
 import type { MovieDetails } from '@server/models/Movie';
 import type { TvDetails } from '@server/models/Tv';
+import type { MediaVersion } from '@server/utils/mediaVersion';
 import axios from 'axios';
 import { Field, Form, Formik } from 'formik';
 import Link from 'next/link';
@@ -51,8 +52,10 @@ const messages = defineMessages('components.IssueDetails', {
   issuepagetitle: 'Issue',
   playonplex: 'Play on {mediaServerName}',
   play4konplex: 'Play in 4K on {mediaServerName}',
+  play3donplex: 'Play in 3D on {mediaServerName}',
   openinarr: 'Open in {arr}',
   openin4karr: 'Open in 4K {arr}',
+  openin3darr: 'Open in 3D {arr}',
   toasteditdescriptionsuccess: 'Issue description edited successfully!',
   toasteditdescriptionfailed:
     'Something went wrong while editing the issue description.',
@@ -86,7 +89,7 @@ const IssueDetails = () => {
   const intl = useIntl();
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [showReplaceModal, setShowReplaceModal] = useState(false);
-  const [replace4k, setReplace4k] = useState(false);
+  const [replaceVersion, setReplaceVersion] = useState<MediaVersion>('');
   const { user: currentUser, hasPermission } = useUser();
   const { data: issueData, mutate: revalidateIssue } = useSWR<Issue>(
     `/api/v1/issue/${router.query.issueId}`
@@ -97,11 +100,13 @@ const IssueDetails = () => {
       : null
   );
 
-  const { mediaUrl, mediaUrl4k } = useDeepLinks({
+  const { mediaUrl, mediaUrl4k, mediaUrl3d } = useDeepLinks({
     mediaUrl: data?.mediaInfo?.mediaUrl,
     mediaUrl4k: data?.mediaInfo?.mediaUrl4k,
+    mediaUrl3d: data?.mediaInfo?.mediaUrl3d,
     iOSPlexUrl: data?.mediaInfo?.iOSPlexUrl,
     iOSPlexUrl4k: data?.mediaInfo?.iOSPlexUrl4k,
+    iOSPlexUrl3d: data?.mediaInfo?.iOSPlexUrl3d,
   });
 
   const CommentSchema = Yup.object().shape({
@@ -180,24 +185,61 @@ const IssueDetails = () => {
     }
   };
 
+  const links3d = (
+    <>
+      {issueData.media.mediaUrl3d && (
+        <Button
+          as="a"
+          href={mediaUrl3d}
+          target="_blank"
+          rel="noreferrer"
+          className="w-full"
+          buttonType="ghost"
+        >
+          <PlayIcon />
+          <span>
+            {intl.formatMessage(messages.play3donplex, {
+              mediaServerName: ServerType.PLEX,
+            })}
+          </span>
+        </Button>
+      )}
+      {issueData.media.serviceUrl3d && hasPermission(Permission.ADMIN) && (
+        <Button
+          as="a"
+          href={issueData.media.serviceUrl3d}
+          target="_blank"
+          rel="noreferrer"
+          className="w-full"
+          buttonType="ghost"
+        >
+          <ServerIcon />
+          <span>
+            {intl.formatMessage(messages.openin3darr, { arr: 'Radarr' })}
+          </span>
+        </Button>
+      )}
+    </>
+  );
+
   const replaceButtons = hasPermission(Permission.MANAGE_REQUESTS) && (
     <>
-      {[false, true].map(
-        (is4k) =>
-          issueData.media[is4k ? 'serviceUrl4k' : 'serviceUrl'] && (
+      {(['', '4k', '3d'] as const).map(
+        (version) =>
+          issueData.media[`serviceUrl${version}`] && (
             <Button
-              key={is4k ? 'replace-4k' : 'replace'}
+              key={`replace-${version}`}
               buttonType="danger"
               className="w-full"
               onClick={() => {
-                setReplace4k(is4k);
+                setReplaceVersion(version);
                 setShowReplaceModal(true);
               }}
             >
               <ArrowPathIcon />
               <span>
                 {intl.formatMessage(
-                  getReplaceLabel(issueData.media.mediaType, is4k)
+                  getReplaceLabel(issueData.media.mediaType, version)
                 )}
               </span>
             </Button>
@@ -241,7 +283,7 @@ const IssueDetails = () => {
         show={showReplaceModal}
         mediaId={issueData.media.id}
         mediaType={issueData.media.mediaType}
-        is4k={replace4k}
+        version={replaceVersion}
         seasonNumber={issueData.problemSeason || undefined}
         episodeNumber={issueData.problemEpisode || undefined}
         onCancel={() => setShowReplaceModal(false)}
@@ -511,6 +553,7 @@ const IssueDetails = () => {
                     </span>
                   </Button>
                 )}
+              {links3d}
               {replaceButtons}
             </div>
           </div>
@@ -777,6 +820,7 @@ const IssueDetails = () => {
                   </span>
                 </Button>
               )}
+            {links3d}
             {replaceButtons}
           </div>
         </div>

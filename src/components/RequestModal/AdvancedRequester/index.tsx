@@ -24,6 +24,7 @@ import type {
 import type { UserResultsResponse } from '@server/interfaces/api/userInterfaces';
 import type { OverrideRulesResult } from '@server/lib/overrideRules';
 import { hasPermission } from '@server/lib/permissions';
+import { isSameVersion } from '@server/utils/mediaVersion';
 import axios from 'axios';
 import { isEqual } from 'lodash';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -68,6 +69,7 @@ interface AdvancedRequesterProps {
   type: 'movie' | 'tv';
   tmdbId?: number;
   is4k: boolean;
+  is3d?: boolean;
   isAnime?: boolean;
   defaultOverrides?: RequestOverrides;
   requestUser?: User;
@@ -80,6 +82,7 @@ const AdvancedRequester = ({
   type,
   tmdbId,
   is4k = false,
+  is3d = false,
   isAnime = false,
   defaultOverrides,
   requestUser,
@@ -155,19 +158,21 @@ const AdvancedRequester = ({
     () =>
       userData?.results.filter((user) =>
         hasPermission(
-          is4k
-            ? [
-                Permission.REQUEST_4K,
-                type === 'movie'
-                  ? Permission.REQUEST_4K_MOVIE
-                  : Permission.REQUEST_4K_TV,
-              ]
-            : [
-                Permission.REQUEST,
-                type === 'movie'
-                  ? Permission.REQUEST_MOVIE
-                  : Permission.REQUEST_TV,
-              ],
+          is3d
+            ? [Permission.REQUEST_3D]
+            : is4k
+              ? [
+                  Permission.REQUEST_4K,
+                  type === 'movie'
+                    ? Permission.REQUEST_4K_MOVIE
+                    : Permission.REQUEST_4K_TV,
+                ]
+              : [
+                  Permission.REQUEST,
+                  type === 'movie'
+                    ? Permission.REQUEST_MOVIE
+                    : Permission.REQUEST_TV,
+                ],
           user.permissions,
           { type: 'or' }
         )
@@ -190,7 +195,7 @@ const AdvancedRequester = ({
 
   useEffect(() => {
     let defaultServer = data?.find(
-      (server) => server.isDefault && is4k === server.is4k
+      (server) => server.isDefault && isSameVersion(server, { is4k, is3d })
     );
 
     if (!defaultServer && (data ?? []).length > 0) {
@@ -348,6 +353,7 @@ const AdvancedRequester = ({
             {
               mediaType: type,
               is4k,
+              is3d,
               requestUser:
                 selectedUser?.id ?? requestUser?.id ?? currentUser?.id,
               tmdbId,
@@ -390,6 +396,7 @@ const AdvancedRequester = ({
     tmdbId,
     type,
     is4k,
+    is3d,
     serverData?.server.id,
     selectedServer,
     selectedUserId,
@@ -411,7 +418,8 @@ const AdvancedRequester = ({
   if (
     (!data ||
       selectedServer === null ||
-      (data.filter((server) => server.is4k === is4k).length < 2 &&
+      (data.filter((server) => isSameVersion(server, { is4k, is3d })).length <
+        2 &&
         (!serverData ||
           (serverData.profiles.length < 2 &&
             serverData.rootFolders.length < 2 &&
@@ -430,7 +438,8 @@ const AdvancedRequester = ({
       <div className="rounded-md">
         {!!data && selectedServer !== null && (
           <div className="flex flex-col md:flex-row">
-            {data.filter((server) => server.is4k === is4k).length > 1 && (
+            {data.filter((server) => isSameVersion(server, { is4k, is3d }))
+              .length > 1 && (
               <div className="mb-3 w-full flex-shrink-0 flex-grow last:pr-0 md:w-1/4 md:pr-4">
                 <label htmlFor="server">
                   {intl.formatMessage(messages.destinationserver)}
@@ -444,7 +453,7 @@ const AdvancedRequester = ({
                   className="border-gray-700 bg-gray-800"
                 >
                   {data
-                    .filter((server) => server.is4k === is4k)
+                    .filter((server) => isSameVersion(server, { is4k, is3d }))
                     .map((server) => (
                       <option
                         key={`server-list-${server.id}`}

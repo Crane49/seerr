@@ -649,6 +649,10 @@ components:
         is4k:
           type: boolean
           example: false
+        is3d:
+          type: boolean
+          example: false
+          description: Whether this server holds 3D movies. Takes precedence over is4k.
         minimumAvailability:
           type: string
           example: 'In Cinema'
@@ -1323,6 +1327,9 @@ components:
             - type: string
               nullable: true
         is4k:
+          type: boolean
+          example: false
+        is3d:
           type: boolean
           example: false
         serverId:
@@ -6951,6 +6958,9 @@ paths:
                 is4k:
                   type: boolean
                   example: false
+                is3d:
+                  type: boolean
+                  example: false
                 serverId:
                   type: number
                 profileId:
@@ -7059,6 +7069,9 @@ paths:
                     type: number
                     minimum: 0
                 is4k:
+                  type: boolean
+                  example: false
+                is3d:
                   type: boolean
                   example: false
                 serverId:
@@ -7709,6 +7722,13 @@ paths:
           example: false
           schema:
             type: boolean
+        - in: query
+          name: is3d
+          description: Whether to use the 3D service instance instead. Movies only.
+          required: false
+          example: false
+          schema:
+            type: boolean
       responses:
         '204':
           description: Successfully removed media item
@@ -7729,6 +7749,13 @@ paths:
         - in: query
           name: is4k
           description: Whether to use the 4K service instance (true) or regular service instance (false)
+          required: false
+          example: false
+          schema:
+            type: boolean
+        - in: query
+          name: is3d
+          description: Whether to use the 3D service instance instead. Movies only.
           required: false
           example: false
           schema:
@@ -7794,6 +7821,9 @@ paths:
                 is4k:
                   type: boolean
                   example: false
+                is3d:
+                  type: boolean
+                  example: false
       responses:
         '200':
           description: The file was deleted
@@ -7838,6 +7868,9 @@ paths:
               type: object
               properties:
                 is4k:
+                  type: boolean
+                  example: false
+                is3d:
                   type: boolean
                   example: false
                   description: |
@@ -8708,6 +8741,9 @@ paths:
                   type: number
                   example: 1
                 is4k:
+                  type: boolean
+                  example: false
+                is3d:
                   type: boolean
                   example: false
                 requestId:

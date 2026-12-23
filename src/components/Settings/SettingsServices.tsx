@@ -26,6 +26,8 @@ const messages = defineMessages('components.Settings', {
   services: 'Services',
   radarrsettings: 'Radarr Settings',
   sonarrsettings: 'Sonarr Settings',
+  radarrSettingsDescription:
+    'Configure your Radarr server(s) below. You can connect multiple Radarr servers, but only one of each kind (standard, 4K and 3D) can be marked as default. Administrators are able to override the server used to process new requests prior to approval.',
   serviceSettingsDescription:
     'Configure your {serverType} server(s) below. You can connect multiple {serverType} servers, but only two of them can be marked as defaults (one non-4K and one 4K). Administrators are able to override the server used to process new requests prior to approval.',
   deleteserverconfirm: 'Are you sure you want to delete this server?',
@@ -33,6 +35,8 @@ const messages = defineMessages('components.Settings', {
   default: 'Default',
   default4k: 'Default 4K',
   is4k: '4K',
+  default3d: 'Default 3D',
+  is3d: '3D',
   address: 'Address',
   activeProfile: 'Active Profile',
   addradarr: 'Add Radarr Server',
@@ -43,6 +47,8 @@ const messages = defineMessages('components.Settings', {
     'If you only have a single {serverType} server for both non-4K and 4K content (or if you only download 4K content), your {serverType} server should <strong>NOT</strong> be designated as a 4K server.',
   noDefault4kServer:
     'A 4K {serverType} server must be marked as default in order to enable users to submit 4K {mediaType} requests.',
+  noDefault3dServer:
+    'A 3D Radarr server must be marked as default in order to enable users to submit 3D movie requests.',
   mediaTypeMovie: 'movie',
   mediaTypeSeries: 'series',
   deleteServer: 'Delete {serverType} Server',
@@ -56,6 +62,7 @@ interface ServerInstanceProps {
   name: string;
   isDefault?: boolean;
   is4k?: boolean;
+  is3d?: boolean;
   hostname: string;
   port: number;
   isSSL?: boolean;
@@ -99,6 +106,7 @@ const ServerInstance = ({
   port,
   profileName,
   is4k = false,
+  is3d = false,
   isDefault = false,
   isSSL = false,
   isSonarr = false,
@@ -127,7 +135,14 @@ const ServerInstance = ({
                 {name}
               </a>
             </h3>
-            {isDefault && !is4k && (
+            {is3d && (
+              <Badge badgeType={isDefault ? 'default' : 'warning'}>
+                {intl.formatMessage(
+                  isDefault ? messages.default3d : messages.is3d
+                )}
+              </Badge>
+            )}
+            {isDefault && !is4k && !is3d && (
               <Badge>{intl.formatMessage(messages.default)}</Badge>
             )}
             {isDefault && is4k && (
@@ -271,9 +286,7 @@ const SettingsServices = () => {
           {intl.formatMessage(messages.radarrsettings)}
         </h3>
         <p className="description">
-          {intl.formatMessage(messages.serviceSettingsDescription, {
-            serverType: 'Radarr',
-          })}
+          {intl.formatMessage(messages.radarrSettingsDescription)}
         </p>
       </div>
       {editRadarrModal.open && (
@@ -346,7 +359,7 @@ const SettingsServices = () => {
                   })}
                 />
               ) : !radarrData.some(
-                  (radarr) => radarr.isDefault && !radarr.is4k
+                  (radarr) => radarr.isDefault && !radarr.is4k && !radarr.is3d
                 ) ? (
                 <Alert
                   title={intl.formatMessage(messages.noDefaultNon4kServer, {
@@ -371,6 +384,10 @@ const SettingsServices = () => {
                   />
                 )
               ))}
+            {radarrData.some((radarr) => radarr.is3d) &&
+              !radarrData.some((radarr) => radarr.is3d && radarr.isDefault) && (
+                <Alert title={intl.formatMessage(messages.noDefault3dServer)} />
+              )}
             <ul className="grid max-w-6xl grid-cols-1 gap-6 lg:grid-cols-2 xl:grid-cols-3">
               {radarrData.map((radarr) => (
                 <ServerInstance
@@ -382,6 +399,7 @@ const SettingsServices = () => {
                   isSSL={radarr.useSsl}
                   isDefault={radarr.isDefault}
                   is4k={radarr.is4k}
+                  is3d={radarr.is3d}
                   externalUrl={radarr.externalUrl}
                   onEdit={() => setEditRadarrModal({ open: true, radarr })}
                   onDelete={() =>
