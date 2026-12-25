@@ -227,6 +227,8 @@ const CoreApp: Omit<NextAppComponentType, 'origGetInitialProps'> = ({
                 containerStyle={{
                   zIndex: 10000,
                   paddingTop: 'env(safe-area-inset-top)',
+                  paddingLeft: 'env(safe-area-inset-left)',
+                  paddingRight: 'env(safe-area-inset-right)',
                 }}
               />
             </InteractionProvider>
