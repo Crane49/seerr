@@ -425,9 +425,10 @@ namespace SeerrDesktop
 
             var core = view.CoreWebView2;
             core.Settings.IsStatusBarEnabled = false;
-            core.DocumentTitleChanged += delegate { Text = string.IsNullOrEmpty(core.DocumentTitle) ? "Seerr" : core.DocumentTitle; };
+            core.DocumentTitleChanged += delegate { Text = !loaded || string.IsNullOrEmpty(core.DocumentTitle) ? "Seerr" : core.DocumentTitle; };
             core.NewWindowRequested += OnNewWindowRequested;
             core.NavigationStarting += OnNavigationStarting;
+            core.ContentLoading += OnContentLoading;
             core.NavigationCompleted += OnNavigationCompleted;
             core.ProcessFailed += OnProcessFailed;
             await CheckServer();
@@ -478,6 +479,7 @@ namespace SeerrDesktop
         {
             loaded = false;
             waitingSince = DateTime.UtcNow;
+            Text = "Seerr";
             status.ShowMessage("Starting Seerr...", null, null);
             // Cover the page instead of hiding it: a hidden WebView2 may never
             // finish starting.
@@ -485,14 +487,15 @@ namespace SeerrDesktop
             retry.Start();
         }
 
+        private void OnContentLoading(object sender, CoreWebView2ContentLoadingEventArgs e)
+        {
+            // Seerr went away, for example because it is being upgraded, and the
+            // browser is about to show its own "can't reach this page".
+            if (e.IsErrorPage) ShowWaiting();
+        }
+
         private void OnNavigationCompleted(object sender, CoreWebView2NavigationCompletedEventArgs e)
         {
-            // Seerr went away, for example because it is being upgraded.
-            if (!e.IsSuccess && IsConnectionLost(e.WebErrorStatus))
-            {
-                ShowWaiting();
-                return;
-            }
             if (!loaded) return;
             pendingPage = server;
             web.BringToFront();
@@ -555,23 +558,6 @@ namespace SeerrDesktop
             else if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited)
             {
                 web.CoreWebView2.Reload();
-            }
-        }
-
-        // Downloads and links handed to the browser also end a navigation with
-        // an error, so only react to the ones that mean Seerr can't be reached.
-        private static bool IsConnectionLost(CoreWebView2WebErrorStatus error)
-        {
-            switch (error)
-            {
-                case CoreWebView2WebErrorStatus.CannotConnect:
-                case CoreWebView2WebErrorStatus.ConnectionReset:
-                case CoreWebView2WebErrorStatus.Disconnected:
-                case CoreWebView2WebErrorStatus.ServerUnreachable:
-                case CoreWebView2WebErrorStatus.Timeout:
-                    return true;
-                default:
-                    return false;
             }
         }
 
