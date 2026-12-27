@@ -19,8 +19,8 @@ function Install-Seerr {
   $clock = [Diagnostics.Stopwatch]::StartNew()
   $process = Start-Process $Setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`"" -PassThru
   $finished = $process.WaitForExit(840000)
-  # Everything but the copied files, to show where the time went.
-  Select-String -Path $log -Pattern 'Run entry|Filename:|Process exit code|Starting the installation|Installation process succeeded|Error|Exception' | ForEach-Object { Write-Host "  $($_.Line)" }
+  # Show where the time went, without the 160,000 copied files.
+  Select-String -Path $log -CaseSensitive -Pattern 'Starting the installation', 'Installation process succeeded', 'Run entry', 'Process exit code' | ForEach-Object { Write-Host "  $($_.Line)" }
   Get-Content $log -Tail 3 | ForEach-Object { Write-Host "  $_" }
   if (-not $finished) { throw 'The installer did not finish in 14 minutes' }
   if ($process.ExitCode -ne 0) { throw "The installer exited with code $($process.ExitCode)" }
