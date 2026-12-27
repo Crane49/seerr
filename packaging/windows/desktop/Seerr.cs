@@ -37,6 +37,7 @@ namespace SeerrDesktop
         private static void Main(string[] args)
         {
             bool startInTray = Array.IndexOf(args, "--tray") >= 0;
+            if (startInTray && !Settings.StartWithWindows) return;
 
             bool isFirst;
             using (new Mutex(true, @"Local\SeerrDesktop", out isFirst))
@@ -53,6 +54,7 @@ namespace SeerrDesktop
                     return;
                 }
 
+                Settings.RemoveOldStartupEntry();
                 NativeMethods.SetCurrentProcessExplicitAppUserModelID(AppUserModelId);
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
@@ -64,8 +66,6 @@ namespace SeerrDesktop
     internal static class Settings
     {
         private const string KeyPath = @"Software\Seerr\Desktop";
-        private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
-        private const string RunValue = "Seerr";
 
         public static string Get(string name)
         {
@@ -83,22 +83,20 @@ namespace SeerrDesktop
             }
         }
 
+        // The installer starts the app with --tray at every sign-in, for every
+        // user of the PC. This is each user's own way to opt out.
         public static bool StartWithWindows
         {
-            get
+            get { return Get("StartWithWindows") != "0"; }
+            set { Set("StartWithWindows", value ? "1" : "0"); }
+        }
+
+        // 3.5.2-win.10 had its own per-user startup entry instead.
+        public static void RemoveOldStartupEntry()
+        {
+            using (var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
             {
-                using (var key = Registry.CurrentUser.OpenSubKey(RunKeyPath))
-                {
-                    return key != null && key.GetValue(RunValue) != null;
-                }
-            }
-            set
-            {
-                using (var key = Registry.CurrentUser.CreateSubKey(RunKeyPath))
-                {
-                    if (value) key.SetValue(RunValue, "\"" + Application.ExecutablePath + "\" --tray");
-                    else key.DeleteValue(RunValue, false);
-                }
+                if (key != null) key.DeleteValue("Seerr", false);
             }
         }
 

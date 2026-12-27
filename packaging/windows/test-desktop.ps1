@@ -198,6 +198,14 @@ Start-Process $Exe -ArgumentList '--tray'
 $null = Wait-Until 'starts again' { Get-App }
 Start-Sleep 3
 $null = Wait-Until '--tray starts without a window' { -not (Get-AppWindows) }
+Stop-Process -Id (Get-App).Id
+$null = Wait-Until 'stopped again' { -not (Get-App) }
 
-Stop-Process -Id (Get-App).Id, $Server.Id
+$settings = 'HKCU:\Software\Seerr\Desktop'
+Set-ItemProperty $settings StartWithWindows '0'
+$process = Start-Process $Exe -ArgumentList '--tray' -PassThru
+$null = Wait-Until 'turning off "Start with Windows" keeps it from starting' { $process.HasExited }
+Remove-ItemProperty $settings StartWithWindows
+
+Stop-Process -Id $Server.Id
 Write-Host 'All desktop app checks passed.' -ForegroundColor Green
