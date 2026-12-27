@@ -84,6 +84,17 @@ jobs:
         shell: pwsh
         run: ./packaging/windows/test-desktop.ps1
 
+      - name: Print screenshots
+        if: always()
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          Get-ChildItem packaging/windows/out/screenshots/*.png | ForEach-Object {
+            $b = [Drawing.Bitmap]::new($_.FullName)
+            $m = [IO.MemoryStream]::new(); $b.Save($m, [Drawing.Imaging.ImageFormat]::Jpeg)
+            "SHOT $($_.BaseName) $([Convert]::ToBase64String($m.ToArray()))"
+          }
+
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v7.0.2
