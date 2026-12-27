@@ -16,7 +16,6 @@ New-Item -ItemType Directory -Force -Path $Shots | Out-Null
 $TestDir = Join-Path $Out 'desktop-test'
 $Exe = Join-Path $TestDir 'desktop\Seerr.exe'
 $Port = 5099
-$DebugPort = 9333
 
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @'
@@ -31,6 +30,15 @@ public static class Win {
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+  static void Key(byte key, bool down) { keybd_event(key, 0, down ? 0u : 2u, UIntPtr.Zero); }
+  // Win+B moves to the tray, Enter opens the hidden icons.
+  public static void OpenTray() {
+    Key(0x5B, true); Key(0x42, true); Key(0x42, false); Key(0x5B, false);
+    System.Threading.Thread.Sleep(1000);
+    Key(0x0D, true); Key(0x0D, false);
+    System.Threading.Thread.Sleep(1000);
+  }
   // Visible top-level windows with a title.
   public static List<IntPtr> Visible(int pid) {
     var found = new List<IntPtr>();
@@ -54,8 +62,7 @@ function Wait-Until {
     Start-Sleep -Milliseconds 500
   }
   Save-Screenshot 'failure'
-  Write-Host "Windows: $(Get-AppWindows | ForEach-Object { [Win]::Title($_) })"
-  Write-Host "Pages: $(Get-Pages | ForEach-Object url)"
+  Write-Host "Windows: $((Get-Titles) -join ' | ')"
   Write-Host "::error::Desktop app test failed: $What"
   throw "Failed: $What"
 }
@@ -77,22 +84,12 @@ function Start-Server {
 function Get-App { Get-Process Seerr -ErrorAction SilentlyContinue | Where-Object Path -EQ $Exe }
 function Get-AppWindows { $app = Get-App; if ($app) { [Win]::Visible($app.Id) } }
 
-# The pages the app has open, through the browser's debugging port.
-function Get-Pages {
-  try { Invoke-RestMethod "http://127.0.0.1:$DebugPort/json" -TimeoutSec 3 | ForEach-Object { $_ } | Where-Object type -EQ 'page' } catch { }
-}
+function Get-Titles { Get-AppWindows | ForEach-Object { [Win]::Title($_) } }
 
+# Runs JavaScript in the app's page: the stand-in page keeps asking for some.
 function Invoke-Page {
   param([string]$Script)
-  $page = Get-Pages | Where-Object url -Like "http://localhost:$Port/*" | Select-Object -First 1
-  $socket = [Net.WebSockets.ClientWebSocket]::new()
-  $none = [Threading.CancellationTokenSource]::new(10000).Token
-  $socket.ConnectAsync($page.webSocketDebuggerUrl, $none).Wait()
-  $message = @{ id = 1; method = 'Runtime.evaluate'; params = @{ expression = $Script; userGesture = $true } } | ConvertTo-Json -Compress
-  $socket.SendAsync([Text.Encoding]::UTF8.GetBytes($message), 'Text', $true, $none).Wait()
-  $buffer = [byte[]]::new(65536)
-  $null = $socket.ReceiveAsync([ArraySegment[byte]]::new($buffer), $none).Result
-  $socket.Dispose()
+  $null = Invoke-RestMethod "http://localhost:$Port/run" -Method Post -Body $Script -ContentType 'text/plain'
 }
 
 $WM_CLOSE = 0x10
@@ -104,19 +101,31 @@ $SC_MINIMIZE = [IntPtr]0xF020
 # The app reads its port from the service definition, like in a real install.
 Set-Content (Join-Path $TestDir 'seerr-service.xml') "<service><env name=`"PORT`" value=`"$Port`" /></service>"
 Set-Content (Join-Path $TestDir 'server.js') @'
+let script = '';
 require('http').createServer((req, res) => {
+  if (req.url === '/run') {
+    if (req.method === 'POST') {
+      script = '';
+      req.on('data', (chunk) => (script += chunk)).on('end', () => res.end());
+    } else {
+      res.end(script);
+      script = '';
+    }
+    return;
+  }
   res.setHeader('Content-Type', 'text/html');
-  res.end('<title>Test - Seerr</title><body style="background:#111827;color:#fff;font:24px sans-serif">Stand-in page ' + req.url.replace(/[<&]/g, ''));
+  res.end(`<title>Test ${req.url.replace(/[<&]/g, '')} - Seerr</title>
+<body style="background:#111827;color:#fff;font:24px sans-serif">Stand-in page
+<script>if (!opener) setInterval(async () => (0, eval)(await (await fetch('/run')).text()), 300)</script>`);
 }).listen(Number(process.argv[2]));
 '@
 Start-Server
 
 # --- Open ----------------------------------------------------------------------
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$DebugPort"
 Start-Process $Exe
 $null = Wait-Until 'window opens' { Get-AppWindows }
 Save-Screenshot '1-starting'
-$null = Wait-Until 'Seerr page loads in the window' { Get-Pages | Where-Object url -Like "http://localhost:$Port/*" }
+$null = Wait-Until 'Seerr page loads in the window' { (Get-Titles) -eq 'Test / - Seerr' }
 Start-Sleep 1
 Save-Screenshot '2-open'
 $app = Get-App
@@ -126,6 +135,7 @@ $window = @(Get-AppWindows)[0]
 $null = [Win]::PostMessage($window, $WM_SYSCOMMAND, $SC_MINIMIZE, [IntPtr]::Zero)
 $null = Wait-Until 'minimize hides the window' { -not (Get-AppWindows | Where-Object { $_ -eq $window }) }
 Start-Sleep 2
+[Win]::OpenTray()
 Save-Screenshot '3-in-tray'
 Start-Process $Exe
 $null = Wait-Until 'opening it again brings the same window back' { Get-AppWindows | Where-Object { $_ -eq $window } }
@@ -137,25 +147,27 @@ $null = Wait-Until 'window is back' { Get-AppWindows | Where-Object { $_ -eq $wi
 
 # --- Links and pop-ups -----------------------------------------------------------
 Invoke-Page "window.testPopup = window.open('/login/plex/loading', 'Plex Auth', 'width=600,height=700')"
-$null = Wait-Until 'sign-in pop-up opens in the app' { (Get-Pages | Where-Object url -Like '*/login/plex/loading') -and @(Get-AppWindows).Count -eq 2 }
+$null = Wait-Until 'sign-in pop-up opens in the app' { (Get-Titles) -eq 'Test /login/plex/loading - Seerr' -and @(Get-AppWindows).Count -eq 2 }
 Start-Sleep 2
 Save-Screenshot '4-popup'
 Invoke-Page 'window.testPopup.close()'
 $null = Wait-Until 'the page can close its pop-up' { @(Get-AppWindows).Count -eq 1 }
 Invoke-Page "window.open('https://example.com/', '_blank')"
 Start-Sleep 2
-$null = Wait-Until 'other sites do not open inside the app' { @(Get-AppWindows).Count -eq 1 -and -not (Get-Pages | Where-Object url -Like '*example.com*') }
+$null = Wait-Until 'other sites do not open inside the app' { (@(Get-Titles) -join '|') -eq 'Test / - Seerr' }
+$null = Wait-Until 'they open in the browser' { Get-Process | Where-Object MainWindowTitle -Like '*Example Domain*' }
 Invoke-Page "location.href = 'https://example.com/'"
 Start-Sleep 2
-$null = Wait-Until 'the app stays on Seerr' { Get-Pages | Where-Object url -Like "http://localhost:$Port/*" }
+$null = Wait-Until 'the app stays on Seerr' { (@(Get-Titles) -join '|') -eq 'Test / - Seerr' }
 
 # --- Server stops and returns ------------------------------------------------------
+Invoke-Page "setTimeout(() => location.href = '/requests', 2000)"
+Start-Sleep 1
 Stop-Process -Id $Server.Id
-Invoke-Page 'setTimeout(() => location.reload(), 100)'
-Start-Sleep 35
+Start-Sleep 40
 Save-Screenshot '5-server-stopped'
 Start-Server
-$null = Wait-Until 'the page comes back with the server' { Get-Pages | Where-Object { $_.url -like "http://localhost:$Port/*" -and $_.title -eq 'Test - Seerr' } }
+$null = Wait-Until 'the page comes back with the server' { (Get-Titles) -eq 'Test / - Seerr' }
 
 # --- Start in the tray ---------------------------------------------------------------
 Stop-Process -Id (Get-App).Id
