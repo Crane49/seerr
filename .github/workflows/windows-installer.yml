@@ -60,6 +60,19 @@ jobs:
           elseif ($env:INPUT_VERSION) { $params.Version = $env:INPUT_VERSION }
           ./packaging/windows/build.ps1 @params
 
+      - name: Test installer and desktop app
+        shell: pwsh
+        run: ./packaging/windows/test-desktop.ps1
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: seerr-desktop-screenshots
+          path: packaging/windows/out/screenshots/
+          if-no-files-found: ignore
+          retention-days: 30
+
       - name: Upload installer
         uses: actions/upload-artifact@v7.0.2
         with:

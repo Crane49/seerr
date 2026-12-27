@@ -6,7 +6,9 @@
   1. Builds Seerr from this checkout (pnpm install + pnpm build).
   2. Stages a self-contained copy: the built app, production-only
      node_modules, a private Node.js runtime and the WinSW service wrapper.
-  3. Compiles packaging\windows\seerr.iss with Inno Setup 6.
+  3. Compiles the desktop app (packaging\windows\desktop) with the C# compiler
+     that is part of Windows.
+  4. Compiles packaging\windows\seerr.iss with Inno Setup 6.
 
   Requirements on the build machine: Node.js with the same major version as
   $NodeVersion (native modules are compiled for it), pnpm 10, git, and
@@ -26,6 +28,8 @@ param(
   [string]$NodeSha256 = '97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc',
   [string]$WinSWVersion = 'v2.15.0',
   [string]$WinSWSha256 = '224bc2a25e9a7897cd465fa77e1e042d8fe317e48ab45c6f8ae1f15452f8f99a',
+  [string]$WebView2Version = '1.0.4443.33',
+  [string]$WebView2Sha256 = 'a570cb0767db31c525040c4f889aa32cedbd71ff92d5fc2e0e98b85f9530d44b',
   [switch]$SkipAppBuild,
   [switch]$SkipInstaller
 )
@@ -150,10 +154,34 @@ $serviceXml = [IO.File]::ReadAllText((Join-Path $PackagingDir 'seerr-service.xml
 $serviceXml = $serviceXml.Replace('@UPDATE_REPO@', $UpdateRepo)
 [IO.File]::WriteAllText((Join-Path $Stage 'seerr-service.xml'), $serviceXml)
 
+# --- Desktop app ---------------------------------------------------------------
+$webView2Zip = Join-Path $Downloads "webview2-$WebView2Version.zip"
+Get-VerifiedDownload "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$WebView2Version/microsoft.web.webview2.$WebView2Version.nupkg" $webView2Zip $WebView2Sha256
+$webView2 = Join-Path $Downloads "webview2-$WebView2Version"
+if (-not (Test-Path $webView2)) { Expand-Archive -Path $webView2Zip -DestinationPath $webView2 -Force }
+$desktopSource = Join-Path $PackagingDir 'desktop'
+$stageDesktop = Join-Path $Stage 'desktop'
+New-Item -ItemType Directory -Force -Path $stageDesktop | Out-Null
+$webView2Dlls = @('Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll') |
+  ForEach-Object { Join-Path $webView2 "lib\net462\$_" }
+Copy-Item -Force $webView2Dlls $stageDesktop
+Copy-Item -Force (Join-Path $webView2 'runtimes\win-x64\native\WebView2Loader.dll') $stageDesktop
+Copy-Item -Force (Join-Path $webView2 'LICENSE.txt') (Join-Path $stageDesktop 'WebView2-LICENSE.txt')
+Copy-Item -Force (Join-Path $desktopSource 'Seerr.exe.config') $stageDesktop
+$icon = Join-Path $PackagingDir 'seerr.ico'
+Invoke-Checked "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" (@(
+    '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/warnaserror+',
+    "/out:$(Join-Path $stageDesktop 'Seerr.exe')",
+    "/win32icon:$icon",
+    "/win32manifest:$(Join-Path $desktopSource 'app.manifest')",
+    "/resource:$icon,seerr.ico",
+    '/reference:System.Net.Http.dll', '/reference:System.Xml.Linq.dll'
+  ) + ($webView2Dlls | ForEach-Object { "/reference:$_" }) + (Join-Path $desktopSource 'Seerr.cs'))
+
 $stageSize = (Get-ChildItem $Stage -Recurse -File | Measure-Object Length -Sum).Sum / 1MB
 Write-Host ("Staged {0:N0} MB in {1}" -f $stageSize, $Stage) -ForegroundColor Green
 
-# --- 3. Installer --------------------------------------------------------------
+# --- 4. Installer --------------------------------------------------------------
 if ($SkipInstaller) { return }
 
 $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source
