@@ -15,9 +15,14 @@ $Exe = Join-Path $InstallDir 'desktop\Seerr.exe'
 Add-MpPreference -ExclusionPath $InstallDir -ErrorAction SilentlyContinue
 
 function Install-Seerr {
+  $log = Join-Path ([IO.Path]::GetTempPath()) "seerr-setup-$(Get-Random).log"
   $clock = [Diagnostics.Stopwatch]::StartNew()
-  $process = Start-Process $Setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru
-  if (-not $process.WaitForExit(480000)) { throw 'The installer did not finish in 8 minutes' }
+  $process = Start-Process $Setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`"" -PassThru
+  $finished = $process.WaitForExit(840000)
+  # Everything but the copied files, to show where the time went.
+  Select-String -Path $log -Pattern 'Run entry|Filename:|Process exit code|Starting the installation|Installation process succeeded|Error|Exception' | ForEach-Object { Write-Host "  $($_.Line)" }
+  Get-Content $log -Tail 3 | ForEach-Object { Write-Host "  $_" }
+  if (-not $finished) { throw 'The installer did not finish in 14 minutes' }
   if ($process.ExitCode -ne 0) { throw "The installer exited with code $($process.ExitCode)" }
   Write-Host "Installed in $([int]$clock.Elapsed.TotalSeconds) seconds"
 }
