@@ -17,9 +17,12 @@ To upgrade, run a newer installer over the top. It stops the service, replaces t
 The **Seerr** shortcut opens Seerr in its own window instead of a browser tab. The app is only a window onto the service, so Seerr keeps working for other devices when it is closed.
 
 - The minimize and close buttons send the window to the system tray, next to the clock. Click the tray icon to bring it back.
-- Right-click the tray icon to open your requests, open Seerr in a browser, start the app with Windows, or quit.
+- The tray icon appears when you sign in to Windows and right after installing or upgrading, without opening a window.
+- Right-click the tray icon to open your requests, open Seerr in a browser, turn off **Start with Windows**, or quit.
 - Links to other sites open in your default browser. Plex sign-in opens in a small Seerr window.
 - If the service isn't running, the app waits for it and offers to start it.
+
+Windows knows the app by its own identity, `Seerr.Desktop`, so it has its own taskbar button and notifications instead of sharing the browser's.
 
 The app uses the Microsoft Edge WebView2 Runtime, which is part of Windows 11 and most Windows 10 PCs. It keeps its own sign-in, separate from your browser, in `%LOCALAPPDATA%\Seerr\Desktop`.
 

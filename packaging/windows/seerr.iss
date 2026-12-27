@@ -66,7 +66,12 @@ Name: "{group}\Seerr data folder"; Filename: "{commonappdata}\{#AppName}"
 Name: "{group}\Uninstall Seerr"; Filename: "{uninstallexe}"
 
 [Registry]
-; The app's own "Start with Windows" switch creates this; remove it on uninstall.
+; Register the app's own identity, so Windows shows its name and icon on notifications.
+Root: HKLM; Subkey: "Software\Classes\AppUserModelId\{#DesktopAppId}"; ValueType: string; ValueName: "DisplayName"; ValueData: "Seerr"; Flags: uninsdeletekey
+Root: HKLM; Subkey: "Software\Classes\AppUserModelId\{#DesktopAppId}"; ValueType: string; ValueName: "IconUri"; ValueData: "{app}\app\public\android-chrome-192x192.png"
+; Show the tray icon after every sign-in. The app's "Start with Windows" switch turns this off per user.
+Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Seerr"; ValueData: """{app}\{#DesktopExe}"" --tray"; Flags: uninsdeletevalue
+; 3.5.2-win.10 created this one from the app.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Seerr"; Flags: dontcreatekey uninsdeletevalue
 
 [Run]
@@ -76,6 +81,7 @@ Filename: "{app}\{#ServiceExe}"; Parameters: "install"; Flags: runhidden waitunt
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Seerr"""; Flags: runhidden waituntilterminated; Tasks: firewall
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Seerr"" dir=in action=allow protocol=TCP localport={#AppPort} profile=private,domain"; Flags: runhidden waituntilterminated; Tasks: firewall
 Filename: "{app}\{#ServiceExe}"; Parameters: "start"; Flags: runhidden waituntilterminated; StatusMsg: "Starting Seerr..."
+Filename: "{app}\{#DesktopExe}"; Parameters: "--tray"; Flags: nowait runasoriginaluser
 Filename: "{app}\{#DesktopExe}"; Description: "Open Seerr"; Flags: postinstall nowait skipifsilent
 
 [UninstallRun]
