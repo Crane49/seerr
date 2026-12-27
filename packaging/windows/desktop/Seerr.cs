@@ -639,7 +639,7 @@ namespace SeerrDesktop
 
             var logo = new PictureBox
             {
-                Image = Shell.LoadIcon(new Size(64, 64)).ToBitmap(),
+                Image = DrawLogo(64, background),
                 SizeMode = PictureBoxSizeMode.AutoSize,
                 Anchor = AnchorStyles.None
             };
@@ -670,6 +670,20 @@ namespace SeerrDesktop
             Controls.Add(logo, 0, 1);
             Controls.Add(message, 0, 2);
             Controls.Add(button, 0, 3);
+        }
+
+        // Icon.ToBitmap() turns the PNG images in seerr.ico into noise, so have
+        // Windows draw the icon instead.
+        private static Bitmap DrawLogo(int size, Color background)
+        {
+            var bitmap = new Bitmap(size, size);
+            using (var icon = Shell.LoadIcon(new Size(size, size)))
+            using (var graphics = Graphics.FromImage(bitmap))
+            {
+                graphics.Clear(background);
+                graphics.DrawIcon(icon, new Rectangle(0, 0, size, size));
+            }
+            return bitmap;
         }
 
         public void ShowMessage(string text, string buttonText, Action onClick)
