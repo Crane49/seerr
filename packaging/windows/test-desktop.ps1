@@ -17,7 +17,7 @@ $TestDir = Join-Path $Out 'desktop-test'
 $Exe = Join-Path $TestDir 'desktop\Seerr.exe'
 $Port = 5099
 
-Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
 Add-Type @'
 using System;
 using System.Collections.Generic;
@@ -30,14 +30,13 @@ public static class Win {
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
-  [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
-  static void Key(byte key, bool down) { keybd_event(key, 0, down ? 0u : 2u, UIntPtr.Zero); }
-  // Win+B moves to the tray, Enter opens the hidden icons.
-  public static void OpenTray() {
-    Key(0x5B, true); Key(0x42, true); Key(0x42, false); Key(0x5B, false);
-    System.Threading.Thread.Sleep(1000);
-    Key(0x0D, true); Key(0x0D, false);
-    System.Threading.Thread.Sleep(1000);
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
+  public static void Click(int x, int y) {
+    SetCursorPos(x, y);
+    System.Threading.Thread.Sleep(200);
+    mouse_event(2, 0, 0, 0, UIntPtr.Zero);
+    mouse_event(4, 0, 0, 0, UIntPtr.Zero);
   }
   // Visible top-level windows with a title.
   public static List<IntPtr> Visible(int pid) {
@@ -85,6 +84,22 @@ function Get-App { Get-Process Seerr -ErrorAction SilentlyContinue | Where-Objec
 function Get-AppWindows { Get-App | ForEach-Object { [Win]::Visible($_.Id) } }
 
 function Get-Titles { Get-AppWindows | ForEach-Object { [Win]::Title($_) } }
+
+# Clicks a taskbar or tray button by name, with the real mouse.
+function Click-TaskbarButton {
+  param([string]$Name)
+  $byName = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Name)
+  foreach ($class in 'TopLevelWindowForOverflowXamlIsland', 'Shell_TrayWnd') {
+    $byClass = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ClassNameProperty, $class)
+    $bar = [Windows.Automation.AutomationElement]::RootElement.FindFirst('Children', $byClass)
+    $button = if ($bar) { $bar.FindFirst('Descendants', $byName) }
+    if ($button -and -not $button.Current.IsOffscreen) {
+      $box = $button.Current.BoundingRectangle
+      [Win]::Click($box.X + $box.Width / 2, $box.Y + $box.Height / 2)
+      return $true
+    }
+  }
+}
 
 # Runs JavaScript in the app's page: the stand-in page keeps asking for some.
 function Invoke-Page {
@@ -135,8 +150,13 @@ $window = @(Get-AppWindows)[0]
 $null = [Win]::PostMessage($window, $WM_SYSCOMMAND, $SC_MINIMIZE, [IntPtr]::Zero)
 $null = Wait-Until 'minimize hides the window' { -not (Get-AppWindows | Where-Object { $_ -eq $window }) }
 Start-Sleep 2
-[Win]::OpenTray()
+$null = Wait-Until 'hidden tray icons open' { Click-TaskbarButton 'Show Hidden Icons' }
+Start-Sleep 1
 Save-Screenshot '3-in-tray'
+$null = Wait-Until 'the tray has a Seerr icon' { Click-TaskbarButton 'Seerr' }
+$null = Wait-Until 'clicking it brings the window back' { Get-AppWindows | Where-Object { $_ -eq $window } }
+$null = [Win]::PostMessage($window, $WM_SYSCOMMAND, $SC_MINIMIZE, [IntPtr]::Zero)
+$null = Wait-Until 'minimize works again' { -not (Get-AppWindows | Where-Object { $_ -eq $window }) }
 Start-Process $Exe
 $null = Wait-Until 'opening it again brings the same window back' { Get-AppWindows | Where-Object { $_ -eq $window } }
 $null = [Win]::PostMessage($window, $WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero)
