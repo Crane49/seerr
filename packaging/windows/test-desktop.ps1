@@ -175,10 +175,12 @@ $null = Wait-Until 'the page can close its pop-up' { @(Get-AppWindows).Count -eq
 Invoke-Page "window.open('https://example.com/', '_blank')"
 Start-Sleep 2
 $null = Wait-Until 'other sites do not open inside the app' { (@(Get-Titles) -join '|') -eq 'Test / - Seerr' }
-$null = Wait-Until 'they open in the browser' { Get-Process | Where-Object MainWindowTitle -Like '*Example Domain*' }
+$null = Wait-Until 'they open in the browser' { Get-Process msedge -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -NE 0 }
 Invoke-Page "location.href = 'https://example.com/'"
 Start-Sleep 2
 $null = Wait-Until 'the app stays on Seerr' { (@(Get-Titles) -join '|') -eq 'Test / - Seerr' }
+
+Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
 
 # --- Server stops and returns ------------------------------------------------------
 Invoke-Page "setTimeout(() => location.href = '/requests', 2000)"

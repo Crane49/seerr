@@ -605,7 +605,13 @@ namespace SeerrDesktop
             int width = features.HasSize ? (int)features.Width : 1000;
             int height = features.HasSize ? (int)features.Height : 750;
             ClientSize = new Size((int)(Math.Max(width, 300) * scale), (int)(Math.Max(height, 300) * scale));
-            Location = new Point(owner.Left + (owner.Width - Width) / 2, owner.Top + Math.Max(0, (owner.Height - Height) / 2));
+
+            // Center on the window that opened it, but never larger than the screen.
+            var area = Screen.FromControl(owner).WorkingArea;
+            Size = new Size(Math.Min(Width, area.Width), Math.Min(Height, area.Height));
+            Location = new Point(
+                Math.Max(area.Left, Math.Min(owner.Left + (owner.Width - Width) / 2, area.Right - Width)),
+                Math.Max(area.Top, Math.Min(owner.Top + (owner.Height - Height) / 2, area.Bottom - Height)));
             Web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = background };
             Controls.Add(Web);
         }
