@@ -33,5 +33,6 @@ Invoke-Checked "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" (@(
     "/win32icon:$icon",
     "/win32manifest:$(Join-Path $PSScriptRoot 'app.manifest')",
     "/resource:$icon,seerr.ico",
+    "/resource:$(Join-Path $PSScriptRoot '..\..\..\public\android-chrome-192x192.png' -Resolve),logo.png",
     '/reference:System.Net.Http.dll', '/reference:System.Xml.Linq.dll'
   ) + ($webView2Dlls | ForEach-Object { "/reference:$_" }) + (Join-Path $PSScriptRoot 'Seerr.cs'))
