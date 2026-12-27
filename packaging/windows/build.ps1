@@ -6,7 +6,9 @@
   1. Builds Seerr from this checkout (pnpm install + pnpm build).
   2. Stages a self-contained copy: the built app, production-only
      node_modules, a private Node.js runtime and the WinSW service wrapper.
-  3. Compiles packaging\windows\seerr.iss with Inno Setup 6.
+  3. Compiles the desktop app (packaging\windows\desktop) with the C# compiler
+     that is part of Windows.
+  4. Compiles packaging\windows\seerr.iss with Inno Setup 6.
 
   Requirements on the build machine: Node.js with the same major version as
   $NodeVersion (native modules are compiled for it), pnpm 10, git, and
@@ -40,25 +42,7 @@ $Stage = Join-Path $Out 'stage'
 $StageApp = Join-Path $Stage 'app'
 $Downloads = Join-Path $Out 'downloads'
 
-function Invoke-Checked {
-  param([string]$File, [string[]]$Arguments)
-  Write-Host "> $File $($Arguments -join ' ')" -ForegroundColor Cyan
-  & $File @Arguments
-  if ($LASTEXITCODE -ne 0) { throw "$File exited with code $LASTEXITCODE" }
-}
-
-function Get-VerifiedDownload {
-  param([string]$Url, [string]$Path, [string]$Sha256)
-  if (-not (Test-Path $Path)) {
-    Write-Host "Downloading $Url"
-    Invoke-WebRequest -Uri $Url -OutFile $Path -UseBasicParsing
-  }
-  $actual = (Get-FileHash -Algorithm SHA256 $Path).Hash.ToLowerInvariant()
-  if ($actual -ne $Sha256.ToLowerInvariant()) {
-    Remove-Item $Path -Force
-    throw "Checksum mismatch for $Url (expected $Sha256, got $actual)"
-  }
-}
+. (Join-Path $PackagingDir 'common.ps1')
 
 # --- Checks ------------------------------------------------------------------
 $buildNodeMajor = ((& node -v) -replace '^v', '').Split('.')[0]
@@ -150,10 +134,13 @@ $serviceXml = [IO.File]::ReadAllText((Join-Path $PackagingDir 'seerr-service.xml
 $serviceXml = $serviceXml.Replace('@UPDATE_REPO@', $UpdateRepo)
 [IO.File]::WriteAllText((Join-Path $Stage 'seerr-service.xml'), $serviceXml)
 
+# --- Desktop app ---------------------------------------------------------------
+& (Join-Path $PackagingDir 'desktop\build-desktop.ps1') -OutDir (Join-Path $Stage 'desktop') -Downloads $Downloads
+
 $stageSize = (Get-ChildItem $Stage -Recurse -File | Measure-Object Length -Sum).Sum / 1MB
 Write-Host ("Staged {0:N0} MB in {1}" -f $stageSize, $Stage) -ForegroundColor Green
 
-# --- 3. Installer --------------------------------------------------------------
+# --- 4. Installer --------------------------------------------------------------
 if ($SkipInstaller) { return }
 
 $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source
