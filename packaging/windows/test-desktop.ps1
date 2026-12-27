@@ -107,7 +107,7 @@ function Invoke-Page {
   $null = Invoke-RestMethod "http://localhost:$Port/run" -Method Post -Body $Script -ContentType 'text/plain'
 }
 
-$WM_CLOSE = 0x10
+$SC_CLOSE = [IntPtr]0xF060
 $WM_SYSCOMMAND = 0x112
 $SC_MINIMIZE = [IntPtr]0xF020
 
@@ -159,7 +159,7 @@ $null = [Win]::PostMessage($window, $WM_SYSCOMMAND, $SC_MINIMIZE, [IntPtr]::Zero
 $null = Wait-Until 'minimize works again' { -not (Get-AppWindows | Where-Object { $_ -eq $window }) }
 Start-Process $Exe
 $null = Wait-Until 'opening it again brings the same window back' { Get-AppWindows | Where-Object { $_ -eq $window } }
-$null = [Win]::PostMessage($window, $WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero)
+$null = [Win]::PostMessage($window, $WM_SYSCOMMAND, $SC_CLOSE, [IntPtr]::Zero)
 $null = Wait-Until 'close hides the window' { -not (Get-AppWindows | Where-Object { $_ -eq $window }) }
 $null = Wait-Until 'the app keeps running, once' { @(Get-App).Count -eq 1 -and (Get-App).Id -eq $app.Id }
 Start-Process $Exe
