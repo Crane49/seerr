@@ -60,7 +60,27 @@ jobs:
           elseif ($env:INPUT_VERSION) { $params.Version = $env:INPUT_VERSION }
           ./packaging/windows/build.ps1 @params
 
-      - name: Test installer and desktop app
+      - name: Upload installer
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: seerr-windows-installer
+          path: packaging/windows/out/Seerr-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 30
+
+  # Tags point at commits that were already tested in their pull request.
+  test-desktop:
+    name: Test desktop app
+    if: github.ref_type != 'tag'
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test desktop app
         shell: pwsh
         run: ./packaging/windows/test-desktop.ps1
 
@@ -73,13 +93,27 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
-      - name: Upload installer
-        uses: actions/upload-artifact@v7.0.2
+  test-installer:
+    name: Test installer
+    if: github.ref_type != 'tag'
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download installer
+        uses: actions/download-artifact@v8.0.2
         with:
           name: seerr-windows-installer
-          path: packaging/windows/out/Seerr-Setup-*.exe
-          if-no-files-found: error
-          retention-days: 30
+          path: installer
+
+      - name: Install, open and upgrade
+        shell: pwsh
+        run: ./packaging/windows/test-installer.ps1 -Setup (Get-Item installer/*.exe).FullName
 
   release:
     name: Publish GitHub release

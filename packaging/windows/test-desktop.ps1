@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
-  Installs the built installer and checks the Seerr desktop app.
+  Builds the Seerr desktop app and checks its window and tray behavior.
 
 .DESCRIPTION
-  Meant for a throwaway machine (the GitHub Actions runner): it installs Seerr
-  for real, including its service, and leaves it installed. Run build.ps1 first.
+  Runs the app against a small stand-in for the Seerr server, so it needs
+  neither the installer nor a Seerr build. Close Seerr's own window first.
 #>
 [CmdletBinding()]
 param()
@@ -13,8 +13,9 @@ $ErrorActionPreference = 'Stop'
 $Out = Join-Path $PSScriptRoot 'out'
 $Shots = Join-Path $Out 'screenshots'
 New-Item -ItemType Directory -Force -Path $Shots | Out-Null
-$InstallDir = Join-Path $env:ProgramFiles 'Seerr'
-$Exe = Join-Path $InstallDir 'desktop\Seerr.exe'
+$TestDir = Join-Path $Out 'desktop-test'
+$Exe = Join-Path $TestDir 'desktop\Seerr.exe'
+$Port = 5099
 $DebugPort = 9333
 
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
@@ -53,6 +54,8 @@ function Wait-Until {
     Start-Sleep -Milliseconds 500
   }
   Save-Screenshot 'failure'
+  Write-Host "Windows: $(Get-AppWindows | ForEach-Object { [Win]::Title($_) })"
+  Write-Host "Pages: $(Get-Pages | ForEach-Object url)"
   Write-Host "::error::Desktop app test failed: $What"
   throw "Failed: $What"
 }
@@ -67,10 +70,8 @@ function Save-Screenshot {
   $graphics.Dispose(); $bitmap.Dispose()
 }
 
-function Install-Seerr {
-  $setup = Get-ChildItem $Out -Filter 'Seerr-Setup-*.exe' | Sort-Object LastWriteTime | Select-Object -Last 1
-  $process = Start-Process $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$(Join-Path $Out 'install.log')" -Wait -PassThru
-  if ($process.ExitCode -ne 0) { throw "Installer exited with code $($process.ExitCode)" }
+function Start-Server {
+  $script:Server = Start-Process node -ArgumentList "`"$TestDir\server.js`"", $Port -PassThru -WindowStyle Hidden
 }
 
 function Get-App { Get-Process Seerr -ErrorAction SilentlyContinue | Where-Object Path -EQ $Exe }
@@ -83,9 +84,9 @@ function Get-Pages {
 
 function Invoke-Page {
   param([string]$Script)
-  $page = Get-Pages | Where-Object url -Like 'http://localhost:5055/*' | Select-Object -First 1
+  $page = Get-Pages | Where-Object url -Like "http://localhost:$Port/*" | Select-Object -First 1
   $socket = [Net.WebSockets.ClientWebSocket]::new()
-  $none = [Threading.CancellationToken]::None
+  $none = [Threading.CancellationTokenSource]::new(10000).Token
   $socket.ConnectAsync($page.webSocketDebuggerUrl, $none).Wait()
   $message = @{ id = 1; method = 'Runtime.evaluate'; params = @{ expression = $Script; userGesture = $true } } | ConvertTo-Json -Compress
   $socket.SendAsync([Text.Encoding]::UTF8.GetBytes($message), 'Text', $true, $none).Wait()
@@ -98,20 +99,25 @@ $WM_CLOSE = 0x10
 $WM_SYSCOMMAND = 0x112
 $SC_MINIMIZE = [IntPtr]0xF020
 
-# --- Install -------------------------------------------------------------------
-Install-Seerr
-$null = Wait-Until 'desktop shortcut points at the app' {
-  $link = Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Seerr.lnk'
-  (Test-Path $link) -and (New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath -eq $Exe
-}
+# --- Build and start the stand-in server ----------------------------------------
+& (Join-Path $PSScriptRoot 'desktop\build-desktop.ps1') -OutDir (Split-Path $Exe) -Downloads (Join-Path $Out 'downloads')
+# The app reads its port from the service definition, like in a real install.
+Set-Content (Join-Path $TestDir 'seerr-service.xml') "<service><env name=`"PORT`" value=`"$Port`" /></service>"
+Set-Content (Join-Path $TestDir 'server.js') @'
+require('http').createServer((req, res) => {
+  res.setHeader('Content-Type', 'text/html');
+  res.end('<title>Test - Seerr</title><body style="background:#111827;color:#fff;font:24px sans-serif">Stand-in page ' + req.url.replace(/[<&]/g, ''));
+}).listen(Number(process.argv[2]));
+'@
+Start-Server
 
 # --- Open ----------------------------------------------------------------------
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$DebugPort"
 Start-Process $Exe
 $null = Wait-Until 'window opens' { Get-AppWindows }
 Save-Screenshot '1-starting'
-$null = Wait-Until 'Seerr page loads in the window' { Get-Pages | Where-Object url -Like 'http://localhost:5055/*' } 120
-Start-Sleep 5
+$null = Wait-Until 'Seerr page loads in the window' { Get-Pages | Where-Object url -Like "http://localhost:$Port/*" }
+Start-Sleep 1
 Save-Screenshot '2-open'
 $app = Get-App
 $window = @(Get-AppWindows)[0]
@@ -137,26 +143,27 @@ Save-Screenshot '4-popup'
 Invoke-Page 'window.testPopup.close()'
 $null = Wait-Until 'the page can close its pop-up' { @(Get-AppWindows).Count -eq 1 }
 Invoke-Page "window.open('https://example.com/', '_blank')"
-Start-Sleep 5
+Start-Sleep 2
 $null = Wait-Until 'other sites do not open inside the app' { @(Get-AppWindows).Count -eq 1 -and -not (Get-Pages | Where-Object url -Like '*example.com*') }
 Invoke-Page "location.href = 'https://example.com/'"
-Start-Sleep 5
-$null = Wait-Until 'the app stays on Seerr' { Get-Pages | Where-Object url -Like 'http://localhost:5055/*' }
+Start-Sleep 2
+$null = Wait-Until 'the app stays on Seerr' { Get-Pages | Where-Object url -Like "http://localhost:$Port/*" }
 
-# --- Service stops and returns -----------------------------------------------------
-Stop-Service Seerr
-Invoke-Page 'location.reload()'
+# --- Server stops and returns ------------------------------------------------------
+Stop-Process -Id $Server.Id
+Invoke-Page 'setTimeout(() => location.reload(), 100)'
 Start-Sleep 35
-Save-Screenshot '5-service-stopped'
-Start-Service Seerr
-$null = Wait-Until 'the page comes back after the service restarts' { Get-Pages | Where-Object { $_.url -like 'http://localhost:5055/*' -and $_.title -like '*Seerr*' } } 120
+Save-Screenshot '5-server-stopped'
+Start-Server
+$null = Wait-Until 'the page comes back with the server' { Get-Pages | Where-Object { $_.url -like "http://localhost:$Port/*" -and $_.title -eq 'Test - Seerr' } }
 
-# --- Upgrade while running, start in tray -------------------------------------------
-Install-Seerr
-$null = Wait-Until 'upgrading closes the running app' { -not (Get-App) }
+# --- Start in the tray ---------------------------------------------------------------
+Stop-Process -Id (Get-App).Id
+$null = Wait-Until 'stopped' { -not (Get-App) }
 Start-Process $Exe -ArgumentList '--tray'
 $null = Wait-Until 'starts again' { Get-App }
 Start-Sleep 3
 $null = Wait-Until '--tray starts without a window' { -not (Get-AppWindows) }
-Stop-Process -Id (Get-App).Id
+
+Stop-Process -Id (Get-App).Id, $Server.Id
 Write-Host 'All desktop app checks passed.' -ForegroundColor Green

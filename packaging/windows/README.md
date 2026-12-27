@@ -53,6 +53,6 @@ To build locally on Windows you need Node.js 24, pnpm 10, git and Inno Setup 6 (
 pwsh packaging\windows\build.ps1
 ```
 
-The desktop app in `desktop\` is compiled with the C# compiler that is part of Windows, so it needs nothing extra. `test-desktop.ps1` installs the built installer and checks the app's window and tray behavior. It is meant for a throwaway machine such as a GitHub runner.
+The desktop app in `desktop\` is compiled with the C# compiler that is part of Windows, so it needs nothing extra. `test-desktop.ps1` checks its window and tray behavior against a stand-in server. `test-installer.ps1` installs and upgrades Seerr for real, so only run it on a throwaway machine such as a GitHub runner.
 
 The output goes to `packaging\windows\out\`. Use `-SkipInstaller` to stage the files without compiling the installer, or `-Version 3.5.2` to set the version label.
