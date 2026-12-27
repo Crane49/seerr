@@ -82,7 +82,7 @@ function Start-Server {
 }
 
 function Get-App { Get-Process Seerr -ErrorAction SilentlyContinue | Where-Object Path -EQ $Exe }
-function Get-AppWindows { $app = Get-App; if ($app) { [Win]::Visible($app.Id) } }
+function Get-AppWindows { Get-App | ForEach-Object { [Win]::Visible($_.Id) } }
 
 function Get-Titles { Get-AppWindows | ForEach-Object { [Win]::Title($_) } }
 
