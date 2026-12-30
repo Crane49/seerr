@@ -126,3 +126,27 @@ jobs:
             docker tag seerr:build "$IMAGE:$tag"
             docker push "$IMAGE:$tag"
           done
+
+      # The Pi updates without a GitHub login, which needs a public package.
+      # New packages can start out private.
+      - name: Check that anyone can pull the image
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          OWNER: ${{ github.repository_owner }}
+          PACKAGE: ${{ github.event.repository.name }}
+        run: |
+          REPO="${GITHUB_REPOSITORY,,}"
+          can_pull() {
+            local token
+            token=$(curl -fsS "https://ghcr.io/token?scope=repository:$REPO:pull" | jq -r .token) &&
+              curl -fsS -o /dev/null \
+                -H "Authorization: Bearer $token" \
+                -H 'Accept: application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.oci.image.index.v1+json' \
+                "https://ghcr.io/v2/$REPO/manifests/$VERSION"
+          }
+          for _ in 1 2 3; do
+            can_pull && exit 0
+            sleep 5
+          done
+          echo "::error::The image was published, but it can't be pulled without signing in. If the package is private, make it public at https://github.com/users/$OWNER/packages/container/${PACKAGE,,}/settings (Change visibility), then re-run this job."
+          exit 1

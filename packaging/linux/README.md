@@ -11,14 +11,15 @@ Don't swap in the official Seerr image. This fork makes its own database changes
 
 ## Installing
 
-1. Make a folder for Seerr on the Pi, for example `~/seerr`, and copy [`compose.yaml`](compose.yaml) into it. Set `TZ` to your time zone.
-2. Create the data folder and give it to user 1000, which Seerr runs as:
+1. Make a folder for Seerr on the Pi, download [`compose.yaml`](compose.yaml) into it, and create the data folder. Seerr runs as user 1000, so that user has to own it.
 
    ```bash
-   mkdir -p config
+   mkdir -p ~/seerr/config && cd ~/seerr
+   curl -fLO https://raw.githubusercontent.com/Crane49/seerr/develop/packaging/linux/compose.yaml
    sudo chown -R 1000:1000 config
    ```
 
+2. Set `TZ` in `compose.yaml` to your time zone.
 3. Start Seerr with `docker compose up -d`, then open `http://<pi address>:5055`.
 
 ## Moving from Windows
@@ -38,6 +39,7 @@ The Windows data is only copied, so you can go back by stopping Seerr on the Pi 
 Seerr checks this fork's releases and shows when it is out of date. The image is published from the same release tag as the Windows installer and can appear a few minutes before or after it.
 
 ```bash
+cd ~/seerr
 docker compose pull
 docker compose up -d
 ```
@@ -46,4 +48,6 @@ Your data stays in `config`. Copy that folder first if you want to be able to go
 
 ## Building the image
 
-The **Raspberry Pi Image** workflow builds the image and tests it with `test-image.sh`. A `win-v*` tag also publishes it, as that version and as `latest`. Other runs keep the image as a download on the run for 7 days.
+The **Raspberry Pi Image** workflow builds the image and tests it with `test-image.sh`. A `win-v*` tag also publishes it, as that version and as `latest`. The publish job fails if the image can't be pulled without a GitHub login, and says how to make the package public. This should only come up on the first release, if at all.
+
+Other runs keep the image as a download on the run for 7 days.
