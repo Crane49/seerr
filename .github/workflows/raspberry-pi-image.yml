@@ -1,0 +1,128 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+name: Raspberry Pi Image
+
+# Release tags are shared with the Windows installer, so both report the same
+# version and check for updates against the same GitHub release.
+# Only a tag publishes. Every other run builds and tests the image.
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'win-v*'
+  pull_request:
+    paths:
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'packaging/linux/**'
+      - '.github/workflows/raspberry-pi-image.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and test (arm64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set version
+        id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          if [ "$REF_TYPE" = tag ]; then
+            VERSION="${REF_NAME#win-v}"
+          else
+            VERSION="0.0.0-test.${RUN_NUMBER}"
+          fi
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Not a version: $VERSION" >&2
+            exit 1
+          fi
+          jq --arg version "$VERSION" '.version = $version' package.json > package.json.new
+          mv package.json.new package.json
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4.4.1
+
+      - name: Build image
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          platforms: linux/arm64
+          load: true
+          tags: seerr:build
+          # Public image, the same one the CI tests run in.
+          build-args: |
+            NODE_IMAGE=node:22.23.5-alpine3.23@sha256:6868d4695b947ee120bffaa463fecd68cde370d7bfec92955e7c8ac576b4f475
+            COMMIT_TAG=${{ github.sha }}
+            SEERR_UPDATE_REPO=${{ github.repository }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+          provenance: false
+
+      - name: Test image
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: ./packaging/linux/test-image.sh seerr:build "$VERSION" "$GITHUB_REPOSITORY"
+
+      - name: Save image
+        run: docker save seerr:build | gzip > seerr-arm64.tar.gz
+
+      - name: Upload image
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: seerr-raspberry-pi-image
+          path: seerr-arm64.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish to GitHub Packages
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Download image
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: seerr-raspberry-pi-image
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Pushes the image that was just tested instead of building it again.
+      - name: Push image
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          # Image names have to be lower case.
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker load --input seerr-arm64.tar.gz
+          for tag in "$VERSION" latest; do
+            docker tag seerr:build "$IMAGE:$tag"
+            docker push "$IMAGE:$tag"
+          done

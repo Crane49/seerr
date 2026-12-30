@@ -1,4 +1,8 @@
-FROM dhi.io/node:22-alpine3.24-dev@sha256:31a9f092cdf2d7e2eddebf5d80494341daa7efe344f6f5aebce01a5b19ad9944 AS base
+# The default base image needs a Docker login. Builds without one can pass a public
+# Node image instead (see .github/workflows/raspberry-pi-image.yml).
+ARG NODE_IMAGE=dhi.io/node:22-alpine3.24-dev@sha256:31a9f092cdf2d7e2eddebf5d80494341daa7efe344f6f5aebce01a5b19ad9944
+
+FROM ${NODE_IMAGE} AS base
 ARG SOURCE_DATE_EPOCH
 
 ENV PNPM_HOME="/pnpm"
@@ -25,11 +29,14 @@ RUN --mount=type=cache,id=pnpm,target=/pnpm/store CYPRESS_INSTALL_BINARY=0 pnpm 
 
 RUN pnpm build
 
-FROM dhi.io/node:22-alpine3.24-dev@sha256:31a9f092cdf2d7e2eddebf5d80494341daa7efe344f6f5aebce01a5b19ad9944
+FROM ${NODE_IMAGE}
 ARG SOURCE_DATE_EPOCH
 ARG COMMIT_TAG
+# GitHub "owner/repo" to check for updates. Empty means the official repository.
+ARG SEERR_UPDATE_REPO
 ENV NODE_ENV=production
 ENV COMMIT_TAG=${COMMIT_TAG}
+ENV SEERR_UPDATE_REPO=${SEERR_UPDATE_REPO}
 
 RUN apk add --no-cache tzdata && chown node:node /app
 

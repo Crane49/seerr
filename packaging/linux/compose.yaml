@@ -1,0 +1,21 @@
+# Runs Seerr on a 64-bit Raspberry Pi. See README.md in this folder.
+services:
+  seerr:
+    image: ghcr.io/crane49/seerr:latest
+    container_name: seerr
+    init: true
+    environment:
+      # Your time zone, for example America/New_York.
+      - TZ=Etc/UTC
+    ports:
+      - 5055:5055
+    volumes:
+      # Settings and database. The folder must belong to user 1000.
+      - ./config:/app/config
+    healthcheck:
+      test: wget -qO /dev/null http://localhost:5055/api/v1/status || exit 1
+      start_period: 60s
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
