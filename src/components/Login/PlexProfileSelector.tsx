@@ -1,9 +1,9 @@
+import CachedImage from '@app/components/Common/CachedImage';
 import { SmallLoadingSpinner } from '@app/components/Common/LoadingSpinner';
 import globalMessages from '@app/i18n/globalMessages';
 import defineMessages from '@app/utils/defineMessages';
 import { LockClosedIcon } from '@heroicons/react/24/solid';
 import type { PlexProfile } from '@server/api/plextv';
-import Image from 'next/image';
 import { useState } from 'react';
 import { useIntl } from 'react-intl';
 
@@ -107,7 +107,8 @@ const PlexProfileSelector = ({
             >
               <div className="relative mx-auto mb-2 flex h-20 w-20 shrink-0 grow-0 items-center justify-center overflow-hidden rounded-full bg-gray-900 shadow ring-2 ring-indigo-400">
                 {profile.thumb ? (
-                  <Image
+                  <CachedImage
+                    type="avatar"
                     src={profile.thumb}
                     alt={profile.title || profile.username || 'Profile'}
                     fill

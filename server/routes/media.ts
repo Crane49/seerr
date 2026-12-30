@@ -4,6 +4,7 @@ import SonarrAPI from '@server/api/servarr/sonarr';
 import TautulliAPI from '@server/api/tautulli';
 import TheMovieDb from '@server/api/themoviedb';
 import { MediaStatus, MediaType } from '@server/constants/media';
+import { UserType } from '@server/constants/user';
 import { getRepository } from '@server/datasource';
 import Media from '@server/entity/Media';
 import Season from '@server/entity/Season';
@@ -545,6 +546,26 @@ mediaRoutes.delete(
   }
 );
 
+// Plex Home profiles store the main account's plexId, so they can only be
+// matched by their own numeric ID
+async function getWatchUsers(
+  watchUsers: { user_id: number }[]
+): Promise<User[]> {
+  if (!watchUsers.length) {
+    return [];
+  }
+
+  const plexIds = watchUsers.map((u) => u.user_id);
+
+  return getRepository(User).find({
+    where: [
+      { userType: Not(UserType.PLEX_PROFILE), plexId: In(plexIds) },
+      { userType: UserType.PLEX_PROFILE, plexProfileNumericId: In(plexIds) },
+    ],
+    order: { id: 'ASC' },
+  });
+}
+
 mediaRoutes.get<{ id: string }, MediaWatchDataResponse>(
   '/:id/watch_data',
   isAuthenticated(Permission.ADMIN),
@@ -568,20 +589,13 @@ mediaRoutes.get<{ id: string }, MediaWatchDataResponse>(
 
     try {
       const tautulli = new TautulliAPI(settings);
-      const userRepository = getRepository(User);
 
       const response: MediaWatchDataResponse = {};
 
       if (media.ratingKey) {
         const watchStats = await tautulli.getMediaWatchStats(media.ratingKey);
         const watchUsers = await tautulli.getMediaWatchUsers(media.ratingKey);
-        const plexIds = watchUsers.map((u) => u.user_id);
-        if (!plexIds.length) plexIds.push(-1);
-
-        const users = await userRepository
-          .createQueryBuilder('user')
-          .where('user.plexId IN (:...plexIds)', { plexIds })
-          .getMany();
+        const users = await getWatchUsers(watchUsers);
 
         const playCount =
           watchStats.find((i) => i.query_days == 0)?.total_plays ?? 0;
@@ -593,7 +607,7 @@ mediaRoutes.get<{ id: string }, MediaWatchDataResponse>(
           watchStats.find((i) => i.query_days == 30)?.total_plays ?? 0;
 
         response.data = {
-          users: users,
+          users,
           playCount,
           playCount7Days,
           playCount30Days,
@@ -607,13 +621,7 @@ mediaRoutes.get<{ id: string }, MediaWatchDataResponse>(
         const watchUsers4k = await tautulli.getMediaWatchUsers(
           media.ratingKey4k
         );
-        const plexIds4k = watchUsers4k.map((u) => u.user_id);
-        if (!plexIds4k.length) plexIds4k.push(-1);
-
-        const users = await userRepository
-          .createQueryBuilder('user')
-          .where('user.plexId IN (:...plexIds)', { plexIds: plexIds4k })
-          .getMany();
+        const users = await getWatchUsers(watchUsers4k);
 
         const playCount =
           watchStats4k.find((i) => i.query_days == 0)?.total_plays ?? 0;
