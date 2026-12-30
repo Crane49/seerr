@@ -295,6 +295,7 @@ const ManageSlideOver = ({
         <ReplaceFileModal
           show={showReplaceModal}
           mediaId={data.mediaInfo.id}
+          tmdbId={data.id}
           mediaType={mediaType}
           version={replaceVersion}
           onCancel={() => setShowReplaceModal(false)}

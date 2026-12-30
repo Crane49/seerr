@@ -377,6 +377,11 @@ export type JobId =
   | 'availability-sync'
   | 'process-blocklisted-tags';
 
+export interface BeaconarrSettings {
+  /** Without a trailing slash. Empty if Beaconarr isn't used. */
+  url: string;
+}
+
 export interface AllSettings {
   clientId: string;
   sessionSecret?: string;
@@ -393,6 +398,7 @@ export interface AllSettings {
   jobs: Record<JobId, JobSettings>;
   network: NetworkSettings;
   metadataSettings: MetadataSettings;
+  beaconarr: BeaconarrSettings;
   migrations: string[];
 }
 
@@ -460,6 +466,9 @@ class Settings {
         apiKey: '',
       },
       tautulli: {},
+      beaconarr: {
+        url: '',
+      },
       metadataSettings: {
         tv: MetadataProviderType.TMDB,
         anime: MetadataProviderType.TMDB,
@@ -676,6 +685,14 @@ class Settings {
 
   set tautulli(data: TautulliSettings) {
     this.data.tautulli = mergeSettings(this.data.tautulli, data);
+  }
+
+  get beaconarr(): BeaconarrSettings {
+    return this.data.beaconarr;
+  }
+
+  set beaconarr(data: BeaconarrSettings) {
+    this.data.beaconarr = mergeSettings(this.data.beaconarr, data);
   }
 
   get metadataSettings(): MetadataSettings {

@@ -613,6 +613,92 @@ components:
         externalUrl:
           type: string
           nullable: true
+    BeaconarrSettings:
+      type: object
+      required:
+        - url
+      properties:
+        url:
+          type: string
+          description: Address of Beaconarr, starting with http:// or https://. Empty if it isn't used.
+          example: 'http://192.168.1.10:8088'
+    MediaReplacement:
+      type: object
+      properties:
+        id:
+          type: number
+          example: 12
+        startedAt:
+          type: string
+          example: '2026-12-30T02:10:45.000Z'
+        createdAt:
+          type: string
+          example: '2026-12-30T02:10:46.000Z'
+        mediaType:
+          type: string
+          enum: [movie, tv]
+        tmdbId:
+          type: number
+          example: 1396
+        tvdbId:
+          type: number
+          nullable: true
+          example: 81189
+        is4k:
+          type: boolean
+          example: false
+        is3d:
+          type: boolean
+          example: false
+        serviceId:
+          type: number
+          description: Seerr's own number for the Radarr/Sonarr server
+          example: 0
+        externalServiceId:
+          type: number
+          description: ID of the movie or series in Radarr/Sonarr
+          example: 3
+        seasonNumber:
+          type: number
+          nullable: true
+          description: Null for movies
+          example: 1
+        episodeNumbers:
+          type: array
+          description: Empty for movies
+          items:
+            type: number
+          example: [2]
+        downloadId:
+          type: string
+          nullable: true
+          description: The download the old file came from, if it was found in the history
+        releaseBlocked:
+          type: boolean
+        searchStarted:
+          type: boolean
+        reason:
+          type: string
+          nullable: true
+          enum: [wrong_language, wrong_title, bad_quality, other, null]
+        reasonNote:
+          type: string
+          nullable: true
+          description: Only set if the reason is `other`
+        startedBy:
+          type: object
+          properties:
+            id:
+              type: number
+              example: 1
+            displayName:
+              type: string
+        viaApiKey:
+          type: boolean
+          description: True if the API key was used, in which case `startedBy` is the user it acted as
+        issueId:
+          type: number
+          nullable: true
     RadarrSettings:
       type: object
       properties:
@@ -2819,6 +2905,39 @@ paths:
                   message:
                     type: string
                     example: 'Successfully connected to TVDB'
+  /settings/beaconarr:
+    get:
+      summary: Get Beaconarr settings
+      description: Retrieves the address used for links to Beaconarr.
+      tags:
+        - settings
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BeaconarrSettings'
+    post:
+      summary: Update Beaconarr settings
+      description: Updates the address used for links to Beaconarr. A trailing slash is removed.
+      tags:
+        - settings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BeaconarrSettings'
+      responses:
+        '200':
+          description: 'Values were successfully updated'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BeaconarrSettings'
+        '400':
+          description: Not an http:// or https:// address
   /settings/tautulli:
     get:
       summary: Get Tautulli settings
@@ -7792,6 +7911,35 @@ paths:
                                 type: number
                               title:
                                 type: string
+  /media/replacements:
+    get:
+      summary: List replaced media files
+      description: Returns files that were replaced through Seerr, oldest first and at most 100 at a time. The `MANAGE_REQUESTS` permission is required to perform this action.
+      tags:
+        - media
+      parameters:
+        - in: query
+          name: afterId
+          description: Only return replacements after this ID
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: Replacements
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  results:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MediaReplacement'
+                  hasMore:
+                    type: boolean
+                    description: True if there are more, which can be requested with the last ID as `afterId`
   /media/{mediaId}/replace:
     post:
       summary: Replace a media file
@@ -7824,6 +7972,19 @@ paths:
                 is3d:
                   type: boolean
                   example: false
+                reason:
+                  type: string
+                  nullable: true
+                  enum: [wrong_language, wrong_title, bad_quality, other, null]
+                reasonNote:
+                  type: string
+                  nullable: true
+                  maxLength: 200
+                  description: Only kept if the reason is `other`
+                issueId:
+                  type: number
+                  nullable: true
+                  description: The issue this replacement was started from
       responses:
         '200':
           description: The file was deleted

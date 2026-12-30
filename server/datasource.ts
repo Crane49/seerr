@@ -3,6 +3,7 @@ import DiscoverSlider from '@server/entity/DiscoverSlider';
 import Issue from '@server/entity/Issue';
 import IssueComment from '@server/entity/IssueComment';
 import Media from '@server/entity/Media';
+import { MediaReplacement } from '@server/entity/MediaReplacement';
 import { MediaRequest } from '@server/entity/MediaRequest';
 import OverrideRule from '@server/entity/OverrideRule';
 import Season from '@server/entity/Season';
@@ -30,6 +31,7 @@ const entities = [
   Issue,
   IssueComment,
   Media,
+  MediaReplacement,
   MediaRequest,
   OverrideRule,
   Season,

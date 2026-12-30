@@ -79,3 +79,9 @@ Enable this setting if you would like to scan your Radarr/Sonarr server for exis
 #### Enable Automatic Search (optional)
 
 Enable this setting to have Radarr/Sonarr to automatically search for media upon approval of a request.
+
+## Beaconarr
+
+If you use Beaconarr to follow your downloads, enter its address here, for example `http://192.168.1.10:8088`. Use an address that works in the browser you open Seerr with.
+
+Admins then see a **Follow in Beaconarr** button on title pages, and a link after replacing a file. Leave the address empty to hide both.

@@ -8,6 +8,8 @@ declare global {
     export interface Request {
       user?: User;
       locale?: string;
+      /** The request was made with the API key instead of a signed-in user. */
+      viaApiKey?: boolean;
     }
   }
 

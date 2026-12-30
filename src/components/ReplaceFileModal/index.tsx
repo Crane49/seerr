@@ -1,8 +1,15 @@
+import { messages as beaconarrMessages } from '@app/components/BeaconarrButton';
 import Modal from '@app/components/Common/Modal';
+import useBeaconarrUrl from '@app/hooks/useBeaconarr';
 import useToasts from '@app/hooks/useToasts';
 import defineMessages from '@app/utils/defineMessages';
 import { formatBytes } from '@app/utils/numberHelpers';
 import { Transition } from '@headlessui/react';
+import type { ReplacementReason } from '@server/constants/replacement';
+import {
+  REPLACEMENT_NOTE_MAX_LENGTH,
+  REPLACEMENT_REASONS,
+} from '@server/constants/replacement';
 import type {
   MediaFile,
   MediaFilesResponse,
@@ -32,6 +39,14 @@ const messages = defineMessages('components.ReplaceFileModal', {
   episodelabel: '{episodeNumber}. {title}',
   selectepisode: 'Select an episode',
   file: 'File',
+  reason: 'Reason (optional)',
+  reasonnone: 'No reason given',
+  reasonlanguage: 'Wrong language',
+  reasonmovie: 'Wrong movie',
+  reasonepisode: 'Wrong episode',
+  reasonquality: 'Bad picture or sound',
+  reasonother: 'Other',
+  reasonnote: 'Note (optional)',
   nofiles: '{arr} has no files for this title.',
   loaderror: 'Something went wrong while retrieving files from {arr}.',
   replaceerror: 'Something went wrong while replacing the file.',
@@ -41,6 +56,24 @@ const messages = defineMessages('components.ReplaceFileModal', {
   searchfailed:
     'File deleted, but the search could not be started. Search for it in {arr}.',
 });
+
+const getReasonLabel = (
+  reason: ReplacementReason,
+  mediaType: 'movie' | 'tv'
+) => {
+  switch (reason) {
+    case 'wrong_language':
+      return messages.reasonlanguage;
+    case 'wrong_title':
+      return mediaType === 'movie'
+        ? messages.reasonmovie
+        : messages.reasonepisode;
+    case 'bad_quality':
+      return messages.reasonquality;
+    case 'other':
+      return messages.reasonother;
+  }
+};
 
 /** The name of this action, for the buttons that open the modal. */
 export const getReplaceLabel = (
@@ -57,21 +90,26 @@ export const getReplaceLabel = (
 interface ReplaceFileModalProps {
   show: boolean;
   mediaId: number;
+  tmdbId: number;
   mediaType: 'movie' | 'tv';
   version?: MediaVersion;
   /** Preselects an episode, for example the one an issue was reported for. */
   seasonNumber?: number;
   episodeNumber?: number;
+  /** The issue this was opened from. */
+  issueId?: number;
   onCancel: () => void;
   onComplete: () => void;
 }
 
 const ReplaceFileForm = ({
   mediaId,
+  tmdbId,
   mediaType,
   version = '',
   seasonNumber,
   episodeNumber,
+  issueId,
   onCancel,
   onComplete,
 }: Omit<ReplaceFileModalProps, 'show'>) => {
@@ -79,6 +117,9 @@ const ReplaceFileForm = ({
   const { addToast } = useToasts();
   const [isReplacing, setIsReplacing] = useState(false);
   const [chosenSeason, setChosenSeason] = useState<number>();
+  const [reason, setReason] = useState<ReplacementReason | ''>('');
+  const [reasonNote, setReasonNote] = useState('');
+  const beaconarrUrl = useBeaconarrUrl(mediaType, tmdbId);
   const [chosenFileId, setChosenFileId] = useState<number>();
   const { data, error } = useSWR<MediaFilesResponse>(
     `/api/v1/media/${mediaId}/files?is4k=${version === '4k'}&is3d=${version === '3d'}`,
@@ -117,6 +158,9 @@ const ReplaceFileForm = ({
           fileId: selectedFile.id,
           is4k: version === '4k',
           is3d: version === '3d',
+          reason: reason || null,
+          reasonNote: reason === 'other' ? reasonNote : null,
+          issueId: issueId ?? null,
         }
       );
 
@@ -126,10 +170,26 @@ const ReplaceFileForm = ({
           ? messages.successnotblocked
           : messages.success;
 
-      addToast(intl.formatMessage(message, { arr }), {
-        appearance: message === messages.success ? 'success' : 'warning',
-        autoDismiss: message === messages.success,
-      });
+      addToast(
+        <>
+          {intl.formatMessage(message, { arr })}
+          {beaconarrUrl && (
+            <a
+              href={beaconarrUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-2 block font-medium text-indigo-400 hover:underline"
+            >
+              {intl.formatMessage(beaconarrMessages.follow)}
+            </a>
+          )}
+        </>,
+        {
+          appearance: message === messages.success ? 'success' : 'warning',
+          // The link has to stay long enough to be clicked
+          autoDismiss: message === messages.success && !beaconarrUrl,
+        }
+      );
       onComplete();
     } catch {
       addToast(intl.formatMessage(messages.replaceerror), {
@@ -234,6 +294,45 @@ const ReplaceFileForm = ({
                   .filter(Boolean)
                   .join(' · ')}
               </div>
+            </div>
+          )}
+          <div>
+            <label htmlFor="replaceReason" className="text-label">
+              {intl.formatMessage(messages.reason)}
+            </label>
+            <select
+              id="replaceReason"
+              className="mt-1"
+              value={reason}
+              disabled={isReplacing}
+              onChange={(e) =>
+                setReason(e.target.value as ReplacementReason | '')
+              }
+            >
+              <option value="">
+                {intl.formatMessage(messages.reasonnone)}
+              </option>
+              {REPLACEMENT_REASONS.map((value) => (
+                <option key={value} value={value}>
+                  {intl.formatMessage(getReasonLabel(value, mediaType))}
+                </option>
+              ))}
+            </select>
+          </div>
+          {reason === 'other' && (
+            <div>
+              <label htmlFor="replaceNote" className="text-label">
+                {intl.formatMessage(messages.reasonnote)}
+              </label>
+              <input
+                id="replaceNote"
+                type="text"
+                className="mt-1"
+                maxLength={REPLACEMENT_NOTE_MAX_LENGTH}
+                value={reasonNote}
+                disabled={isReplacing}
+                onChange={(e) => setReasonNote(e.target.value)}
+              />
             </div>
           )}
         </div>
