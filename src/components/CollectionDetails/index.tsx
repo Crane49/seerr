@@ -23,6 +23,7 @@ import {
 } from '@heroicons/react/24/outline';
 import { MediaStatus } from '@server/constants/media';
 import type { Collection } from '@server/models/Collection';
+import type { MediaVersion } from '@server/utils/mediaVersion';
 import axios from 'axios';
 import { uniq } from 'lodash';
 import Link from 'next/link';
@@ -37,7 +38,6 @@ const messages = defineMessages('components.CollectionDetails', {
   removefromblocklistpartialcount:
     '{removeLabel} ({count, plural, one {# movie} other {# movies}})',
   requestcollection: 'Request Collection',
-  requestcollection4k: 'Request Collection in 4K',
 });
 
 interface CollectionDetailsProps {
@@ -50,22 +50,25 @@ const CollectionDetails = ({ collection }: CollectionDetailsProps) => {
   const settings = useSettings();
   const { hasPermission } = useUser();
   const [requestModal, setRequestModal] = useState(false);
-  const [is4k, setIs4k] = useState(false);
+  const [requestVersion, setRequestVersion] = useState<MediaVersion>('');
   const [showBlocklistModal, setShowBlocklistModal] = useState(false);
   const [isBlocklistUpdating, setIsBlocklistUpdating] = useState(false);
   const { addToast } = useToasts();
 
   const returnCollectionDownloadItems = (data: Collection | undefined) => {
-    const [downloadStatus, downloadStatus4k] = [
+    const [downloadStatus, downloadStatus4k, downloadStatus3d] = [
       data?.parts.flatMap((item) =>
         item.mediaInfo?.downloadStatus ? item.mediaInfo?.downloadStatus : []
       ),
       data?.parts.flatMap((item) =>
         item.mediaInfo?.downloadStatus4k ? item.mediaInfo?.downloadStatus4k : []
       ),
+      data?.parts.flatMap((item) =>
+        item.mediaInfo?.downloadStatus3d ? item.mediaInfo?.downloadStatus3d : []
+      ),
     ];
 
-    return { downloadStatus, downloadStatus4k };
+    return { downloadStatus, downloadStatus4k, downloadStatus3d };
   };
 
   const {
@@ -141,18 +144,25 @@ const CollectionDetails = ({ collection }: CollectionDetailsProps) => {
     setIsBlocklistUpdating(false);
   };
 
-  const [downloadStatus, downloadStatus4k] = useMemo(() => {
+  const [downloadStatus, downloadStatus4k, downloadStatus3d] = useMemo(() => {
     const downloadItems = returnCollectionDownloadItems(data);
-    return [downloadItems.downloadStatus, downloadItems.downloadStatus4k];
+    return [
+      downloadItems.downloadStatus,
+      downloadItems.downloadStatus4k,
+      downloadItems.downloadStatus3d,
+    ];
   }, [data]);
 
-  const [titles, titles4k] = useMemo(() => {
+  const [titles, titles4k, titles3d] = useMemo(() => {
     return [
       data?.parts
         .filter((media) => (media.mediaInfo?.downloadStatus ?? []).length > 0)
         .map((title) => title.title),
       data?.parts
         .filter((media) => (media.mediaInfo?.downloadStatus4k ?? []).length > 0)
+        .map((title) => title.title),
+      data?.parts
+        .filter((media) => (media.mediaInfo?.downloadStatus3d ?? []).length > 0)
         .map((title) => title.title),
     ];
   }, [data?.parts]);
@@ -167,6 +177,7 @@ const CollectionDetails = ({ collection }: CollectionDetailsProps) => {
 
   let collectionStatus = MediaStatus.UNKNOWN;
   let collectionStatus4k = MediaStatus.UNKNOWN;
+  let collectionStatus3d = MediaStatus.UNKNOWN;
 
   const blocklistedParts = data.parts.filter(
     (part) =>
@@ -212,6 +223,15 @@ const CollectionDetails = ({ collection }: CollectionDetailsProps) => {
     collectionStatus4k = MediaStatus.PARTIALLY_AVAILABLE;
   }
 
+  const has3d = (part: Collection['parts'][number]) =>
+    part.mediaInfo?.status3d === MediaStatus.AVAILABLE;
+
+  if (data.parts.length > 0 && data.parts.every(has3d)) {
+    collectionStatus3d = MediaStatus.AVAILABLE;
+  } else if (data.parts.some(has3d)) {
+    collectionStatus3d = MediaStatus.PARTIALLY_AVAILABLE;
+  }
+
   const hasRequestable =
     hasPermission([Permission.REQUEST, Permission.REQUEST_MOVIE], {
       type: 'or',
@@ -234,6 +254,21 @@ const CollectionDetails = ({ collection }: CollectionDetailsProps) => {
         part.mediaInfo.status4k === MediaStatus.DELETED ||
         part.mediaInfo.status4k === MediaStatus.UNKNOWN
     ).length > 0;
+
+  const hasRequestable3d =
+    settings.currentSettings.movie3dEnabled &&
+    hasPermission(Permission.REQUEST_3D) &&
+    data.parts.some(
+      (part) =>
+        !part.mediaInfo ||
+        part.mediaInfo.status3d === MediaStatus.DELETED ||
+        part.mediaInfo.status3d === MediaStatus.UNKNOWN
+    );
+
+  const openRequestModal = (version: MediaVersion) => {
+    setRequestVersion(version);
+    setRequestModal(true);
+  };
 
   const blocklistVisibility = hasPermission(
     [Permission.MANAGE_BLOCKLIST, Permission.VIEW_BLOCKLIST],
@@ -307,7 +342,8 @@ const CollectionDetails = ({ collection }: CollectionDetailsProps) => {
         tmdbId={data.id}
         show={requestModal}
         type="collection"
-        is4k={is4k}
+        is4k={requestVersion === '4k'}
+        is3d={requestVersion === '3d'}
         onComplete={() => {
           revalidate();
           setRequestModal(false);
@@ -373,6 +409,22 @@ const CollectionDetails = ({ collection }: CollectionDetailsProps) => {
                   )}
                 />
               )}
+            {settings.currentSettings.movie3dEnabled &&
+              hasPermission(
+                [Permission.REQUEST_3D, Permission.MANAGE_REQUESTS],
+                { type: 'or' }
+              ) && (
+                <StatusBadge
+                  status={collectionStatus3d}
+                  downloadItem={downloadStatus3d}
+                  title={titles3d}
+                  is3d
+                  inProgress={data.parts.some(
+                    (part) =>
+                      (part.mediaInfo?.downloadStatus3d ?? []).length > 0
+                  )}
+                />
+              )}
           </div>
           <h1>{data.name}</h1>
           <span className="media-attributes">
@@ -431,39 +483,41 @@ const CollectionDetails = ({ collection }: CollectionDetailsProps) => {
                 </Button>
               </Tooltip>
             ))}
-          {(hasRequestable || hasRequestable4k) && (
+          {(hasRequestable || hasRequestable4k || hasRequestable3d) && (
             <ButtonWithDropdown
               buttonType="primary"
-              onClick={() => {
-                setRequestModal(true);
-                setIs4k(!hasRequestable);
-              }}
+              onClick={() => openRequestModal('')}
+              opensDropdown={!hasRequestable}
               text={
                 <>
                   <ArrowDownTrayIcon />
-                  <span>
-                    {intl.formatMessage(
-                      hasRequestable
-                        ? messages.requestcollection
-                        : messages.requestcollection4k
-                    )}
-                  </span>
+                  <span>{intl.formatMessage(messages.requestcollection)}</span>
                 </>
               }
             >
-              {hasRequestable && hasRequestable4k && (
-                <ButtonWithDropdown.Item
-                  buttonType="primary"
-                  onClick={() => {
-                    setRequestModal(true);
-                    setIs4k(true);
-                  }}
-                >
-                  <ArrowDownTrayIcon />
-                  <span>
-                    {intl.formatMessage(messages.requestcollection4k)}
-                  </span>
-                </ButtonWithDropdown.Item>
+              {(hasRequestable4k || hasRequestable3d) && (
+                <>
+                  {hasRequestable4k && (
+                    <ButtonWithDropdown.Item
+                      onClick={() => openRequestModal('4k')}
+                    >
+                      <ArrowDownTrayIcon />
+                      <span>
+                        {intl.formatMessage(globalMessages.request4k)}
+                      </span>
+                    </ButtonWithDropdown.Item>
+                  )}
+                  {hasRequestable3d && (
+                    <ButtonWithDropdown.Item
+                      onClick={() => openRequestModal('3d')}
+                    >
+                      <ArrowDownTrayIcon />
+                      <span>
+                        {intl.formatMessage(globalMessages.request3d)}
+                      </span>
+                    </ButtonWithDropdown.Item>
+                  )}
+                </>
               )}
             </ButtonWithDropdown>
           )}
