@@ -98,6 +98,52 @@ export async function checkAvatarChanged(
   }
 }
 
+// Load Plex and Gravatar pictures through Seerr, so they also work for devices
+// that can reach Seerr but not those sites
+router.get<{ source: string; id: string }>(
+  '/:source/:id',
+  async (req, res, next) => {
+    const { source, id } = req.params;
+    const version = req.query.c;
+    const fallbackUrl = gravatarUrl('none', { default: 'mm', size: 200 });
+
+    let avatarUrl: string;
+    if (source === 'plex' && /^[a-f0-9]{8,64}$/i.test(id)) {
+      avatarUrl = `https://plex.tv/users/${id}/avatar`;
+      if (typeof version === 'string' && /^\d{1,16}$/.test(version)) {
+        avatarUrl += `?c=${version}`;
+      }
+    } else if (source === 'gravatar' && /^[a-f0-9]{32,64}$/i.test(id)) {
+      avatarUrl = `https://gravatar.com/avatar/${id}?default=mm&size=200`;
+    } else {
+      return next({ status: 400, message: 'Invalid avatar path.' });
+    }
+
+    try {
+      const imageData = await initAvatarImageProxy().getImage(
+        avatarUrl,
+        fallbackUrl
+      );
+
+      res.writeHead(200, {
+        'Content-Type': `image/${imageData.meta.extension}`,
+        'Content-Length': imageData.imageBuffer.length,
+        'Cache-Control': `public, max-age=${imageData.meta.curRevalidate}`,
+        'OS-Cache-Key': imageData.meta.cacheKey,
+        'OS-Cache-Status': imageData.meta.cacheMiss ? 'MISS' : 'HIT',
+      });
+
+      res.end(imageData.imageBuffer);
+    } catch (e) {
+      logger.error('Failed to proxy avatar image', { errorMessage: e.message });
+      if (!res.headersSent) {
+        return next({ status: 500, message: 'Failed to proxy avatar image.' });
+      }
+      next(e);
+    }
+  }
+);
+
 router.get('/:jellyfinUserId', async (req, res, next) => {
   if (!req.params.jellyfinUserId.match(/^[a-f0-9]{32}$/)) {
     const mediaServerType = getSettings().main.mediaServerType;

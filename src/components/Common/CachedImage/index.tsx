@@ -33,8 +33,16 @@ const CachedImage = ({ src, type, ...props }: CachedImageProps) => {
           )
         : src;
   } else if (type === 'avatar') {
-    // jellyfin avatar (if any)
-    imageUrl = src;
+    // Jellyfin/Emby avatars already point at the avatar proxy
+    imageUrl = (src ?? '')
+      .replace(
+        /^https:\/\/plex\.tv\/users\/([a-f0-9]+)\/avatar(?=\?|$)/i,
+        '/avatarproxy/plex/$1'
+      )
+      .replace(
+        /^https:\/\/(?:www\.)?gravatar\.com\/avatar\/([a-f0-9]+)(?:\?.*)?$/i,
+        '/avatarproxy/gravatar/$1'
+      );
   } else {
     return null;
   }
