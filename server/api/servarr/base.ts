@@ -79,6 +79,8 @@ export interface HistoryItem {
 }
 
 export interface ReplaceFileResult {
+  /** The download the file came from, or null if it was not in the history. */
+  downloadId: string | null;
   /** The release was marked as failed, so it will not be grabbed again. */
   releaseBlocked: boolean;
   searchStarted: boolean;
@@ -326,7 +328,11 @@ class ServarrBase<QueueItemAppendT> extends ExternalAPI {
     // and *arr ignores a duplicate of a command that is already queued
     const searchStarted = await attempt('search', search);
 
-    return { releaseBlocked, searchStarted };
+    return {
+      downloadId: grab?.downloadId ?? null,
+      releaseBlocked,
+      searchStarted,
+    };
   }
 
   protected async runCommand(

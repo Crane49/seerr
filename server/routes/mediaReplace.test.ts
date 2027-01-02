@@ -5,10 +5,14 @@ import { after, before, beforeEach, describe, it } from 'node:test';
 
 import TheMovieDb from '@server/api/themoviedb';
 import type { TmdbTvDetails } from '@server/api/themoviedb/interfaces';
+import { IssueType } from '@server/constants/issue';
 import { MediaStatus, MediaType } from '@server/constants/media';
 import { getRepository } from '@server/datasource';
+import Issue from '@server/entity/Issue';
 import Media from '@server/entity/Media';
+import { MediaReplacement } from '@server/entity/MediaReplacement';
 import Season from '@server/entity/Season';
+import { User } from '@server/entity/User';
 import type { RadarrSettings, SonarrSettings } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
 import { checkUser } from '@server/middleware/auth';
@@ -366,5 +370,183 @@ describe('GET /media/:id/files', () => {
       { episodeNumber: 2, title: 'Episode 2' },
       { episodeNumber: 3, title: 'Episode 3' },
     ]);
+  });
+});
+
+describe('GET /media/replacements', () => {
+  const replaceMovie = async (body: object = {}) => {
+    const media = await saveMovie();
+    const agent = await loginAs('admin@seerr.dev');
+    const res = await agent
+      .post(`/media/${media.id}/replace`)
+      .send({ fileId: 70, ...body });
+    return { media, agent, res };
+  };
+
+  it('records what was replaced, by whom and why', async () => {
+    const media = await saveShow();
+    const agent = await loginAs('admin@seerr.dev');
+    const user = await getRepository(User).findOneByOrFail({
+      email: 'admin@seerr.dev',
+    });
+    const issue = await getRepository(Issue).save(
+      new Issue({ issueType: IssueType.VIDEO, media, createdBy: user })
+    );
+    const before = Date.now();
+    await agent.post(`/media/${media.id}/replace`).send({
+      fileId: 102,
+      reason: 'wrong_language',
+      reasonNote: 'dropped, as the reason says it all',
+      issueId: issue.id,
+    });
+
+    const res = await agent.get('/media/replacements?afterId=0');
+
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.body.hasMore, false);
+    const [{ startedAt, createdAt, ...replacement }] = res.body.results;
+    assert.deepStrictEqual(replacement, {
+      id: 1,
+      mediaType: 'tv',
+      tmdbId: 1396,
+      tvdbId: 81189,
+      is4k: false,
+      is3d: false,
+      serviceId: 0,
+      externalServiceId: 3,
+      seasonNumber: 1,
+      episodeNumbers: [2, 3],
+      downloadId: 'double',
+      releaseBlocked: true,
+      searchStarted: true,
+      reason: 'wrong_language',
+      reasonNote: null,
+      startedBy: { id: user.id, displayName: user.displayName },
+      viaApiKey: false,
+      issueId: issue.id,
+    });
+    assert.match(startedAt, /^\d{4}-\d\d-\d\dT[\d:.]+Z$/);
+    assert.ok(Date.parse(startedAt) >= before);
+    assert.ok(Date.parse(createdAt) >= Date.parse(startedAt));
+    assert.ok(Date.parse(createdAt) <= Date.now());
+  });
+
+  it('records a movie without a reason, or a known download', async () => {
+    movieHistory = [];
+    const { agent } = await replaceMovie();
+    const [replacement] = (await agent.get('/media/replacements')).body.results;
+
+    assert.strictEqual(replacement.mediaType, 'movie');
+    assert.strictEqual(replacement.externalServiceId, 7);
+    assert.strictEqual(replacement.seasonNumber, null);
+    assert.deepStrictEqual(replacement.episodeNumbers, []);
+    for (const key of ['tvdbId', 'downloadId', 'reason', 'issueId']) {
+      assert.strictEqual(replacement[key], null, key);
+    }
+  });
+
+  it('keeps a note with the reason "other"', async () => {
+    const { agent } = await replaceMovie({
+      reason: 'other',
+      reasonNote: ' No subtitles ',
+    });
+    const [replacement] = (await agent.get('/media/replacements')).body.results;
+
+    assert.strictEqual(replacement.reason, 'other');
+    assert.strictEqual(replacement.reasonNote, 'No subtitles');
+  });
+
+  it('refuses an unknown reason before anything is deleted', async () => {
+    const { res } = await replaceMovie({ reason: 'nonsense' });
+
+    assert.strictEqual(res.status, 400);
+    assert.deepStrictEqual(writes, []);
+  });
+
+  it('ignores an issue that was reported for another title', async () => {
+    const show = await saveShow();
+    const user = await getRepository(User).findOneByOrFail({ id: 1 });
+    const issue = await getRepository(Issue).save(
+      new Issue({ issueType: IssueType.VIDEO, media: show, createdBy: user })
+    );
+    const { agent, res } = await replaceMovie({ issueId: issue.id });
+    const [replacement] = (await agent.get('/media/replacements')).body.results;
+
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(replacement.issueId, null);
+  });
+
+  it('shows when the API key was used instead of a sign-in', async () => {
+    getSettings().main.apiKey = 'the-api-key';
+    const media = await saveMovie();
+    await request(app)
+      .post(`/media/${media.id}/replace`)
+      .set('X-API-Key', 'the-api-key')
+      .send({ fileId: 70 });
+    const res = await request(app)
+      .get('/media/replacements')
+      .set('X-API-Key', 'the-api-key');
+
+    assert.strictEqual(res.body.results[0].viaApiKey, true);
+    assert.strictEqual(res.body.results[0].startedBy.id, 1);
+  });
+
+  it('records nothing when the file could not be deleted', async () => {
+    failing = ['DELETE /moviefile/70'];
+    const { agent } = await replaceMovie();
+
+    assert.deepStrictEqual((await agent.get('/media/replacements')).body, {
+      results: [],
+      hasMore: false,
+    });
+  });
+
+  it('still replaces the file when the record cannot be saved', async (t) => {
+    t.mock.method(getRepository(MediaReplacement), 'save', () =>
+      Promise.reject(new Error('disk full'))
+    );
+    const { media, agent, res } = await replaceMovie();
+
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual((await reload(media)).status, MediaStatus.PROCESSING);
+    assert.deepStrictEqual(
+      (await agent.get('/media/replacements')).body.results,
+      []
+    );
+  });
+
+  it('keeps the record after the data of the title is cleared', async () => {
+    const { media, agent } = await replaceMovie();
+    await getRepository(Media).remove(await reload(media));
+
+    const res = await agent.get('/media/replacements');
+    assert.strictEqual(res.body.results.length, 1);
+  });
+
+  it('returns 100 at a time, oldest first, after the given ID', async () => {
+    const { agent } = await replaceMovie();
+    const repository = getRepository(MediaReplacement);
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { id, ...row } = await repository.findOneByOrFail({});
+    await repository.insert(Array.from({ length: 100 }, () => ({ ...row })));
+
+    const first = (await agent.get('/media/replacements')).body;
+    assert.strictEqual(first.results.length, 100);
+    assert.strictEqual(first.hasMore, true);
+    const lastId = first.results[99].id;
+    assert.strictEqual(lastId, first.results[0].id + 99);
+
+    const second = (await agent.get(`/media/replacements?afterId=${lastId}`))
+      .body;
+    assert.deepStrictEqual(
+      second.results.map((r: { id: number }) => r.id),
+      [lastId + 1]
+    );
+    assert.strictEqual(second.hasMore, false);
+  });
+
+  it('refuses users who cannot manage requests', async () => {
+    const agent = await loginAs('demo@seerr.dev');
+    assert.strictEqual((await agent.get('/media/replacements')).status, 403);
   });
 });

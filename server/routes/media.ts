@@ -12,10 +12,17 @@ import { User } from '@server/entity/User';
 import type {
   MediaFile,
   MediaFilesResponse,
+  MediaReplacementsResponse,
   MediaResultsResponse,
   MediaWatchDataResponse,
   ReplaceMediaFileResponse,
 } from '@server/interfaces/api/mediaInterfaces';
+import type { ReplacementDetails } from '@server/lib/mediaReplacements';
+import {
+  listReplacements,
+  recordReplacement,
+  replacementDetailsSchema,
+} from '@server/lib/mediaReplacements';
 import { Permission } from '@server/lib/permissions';
 import type { RadarrSettings, SonarrSettings } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
@@ -80,6 +87,9 @@ const findTvdbId = async (media: Media): Promise<number> => {
 
 interface ReplaceableFiles {
   files: MediaFile[];
+  /** The movie or series in Radarr/Sonarr, if it is there. */
+  externalServiceId?: number;
+  tvdbId?: number;
   replace: (fileId: number) => Promise<ReplaceFileResult>;
 }
 
@@ -108,6 +118,8 @@ const getReplaceableFiles = async (
             },
           ]
         : [],
+      externalServiceId: movie?.id,
+      tvdbId: media.tvdbId,
       replace: (fileId) =>
         radarr.replaceMovieFile((movie as RadarrMovie).id, fileId),
     };
@@ -158,6 +170,8 @@ const getReplaceableFiles = async (
           a.seasonNumber - b.seasonNumber ||
           a.episodes[0].episodeNumber - b.episodes[0].episodeNumber
       ),
+    externalServiceId: seriesId,
+    tvdbId,
     replace: (fileId) =>
       sonarr.replaceEpisodeFile(
         seriesId,
@@ -241,6 +255,28 @@ mediaRoutes.get('/', async (req, res, next) => {
   }
 });
 
+mediaRoutes.get<never, MediaReplacementsResponse>(
+  '/replacements',
+  isAuthenticated(Permission.MANAGE_REQUESTS),
+  async (req, res, next) => {
+    const afterId = Number(req.query.afterId ?? 0);
+
+    if (!Number.isSafeInteger(afterId) || afterId < 0) {
+      return next({ status: 400, message: 'Invalid afterId' });
+    }
+
+    try {
+      return res.status(200).json(await listReplacements(afterId));
+    } catch (e) {
+      logger.error('Something went wrong retrieving replacements', {
+        label: 'Media',
+        errorMessage: e.message,
+      });
+      next({ status: 500, message: 'Failed to retrieve replacements' });
+    }
+  }
+);
+
 mediaRoutes.get<{ id: string }, MediaFilesResponse>(
   '/:id/files',
   isAuthenticated(Permission.MANAGE_REQUESTS),
@@ -279,11 +315,18 @@ mediaRoutes.get<{ id: string }, MediaFilesResponse>(
 mediaRoutes.post<
   { id: string },
   ReplaceMediaFileResponse,
-  { fileId: number; is4k?: boolean; is3d?: boolean }
+  { fileId: number; is4k?: boolean; is3d?: boolean } & ReplacementDetails
 >(
   '/:id/replace',
   isAuthenticated(Permission.MANAGE_REQUESTS),
   async (req, res, next) => {
+    const startedAt = new Date();
+    const details = replacementDetailsSchema.safeParse(req.body);
+
+    if (!details.success) {
+      return next({ status: 400, message: 'Invalid reason' });
+    }
+
     try {
       const mediaRepository = getRepository(Media);
       const media = await mediaRepository.findOneOrFail({
@@ -296,18 +339,16 @@ mediaRoutes.post<
         return next({ status: 409, message: 'No server configured.' });
       }
 
-      const { files, replace } = await getReplaceableFiles(
-        media,
-        serviceSettings
-      );
+      const { files, externalServiceId, tvdbId, replace } =
+        await getReplaceableFiles(media, serviceSettings);
       const file = files.find(({ id }) => id === req.body.fileId);
 
       // Also stops a file belonging to another title from being deleted
-      if (!file) {
+      if (!file || externalServiceId === undefined) {
         return next({ status: 404, message: 'File not found' });
       }
 
-      const result = await replace(file.id);
+      const { downloadId, ...result } = await replace(file.id);
 
       logger.info('Replacing media file', {
         label: 'Media',
@@ -315,6 +356,27 @@ mediaRoutes.post<
         userId: req.user?.id,
         file: file.name,
         ...result,
+      });
+
+      const user = req.user as User;
+      await recordReplacement(media.id, {
+        ...details.data,
+        ...result,
+        is4k: !!version.is4k,
+        is3d: !!version.is3d,
+        startedAt,
+        mediaType: media.mediaType,
+        tmdbId: media.tmdbId,
+        tvdbId: tvdbId ?? null,
+        serviceId: serviceSettings.id,
+        externalServiceId,
+        seasonNumber: file.seasonNumber ?? null,
+        episodeNumbers:
+          file.episodes?.map(({ episodeNumber }) => episodeNumber) ?? [],
+        downloadId,
+        startedById: user.id,
+        startedByName: user.displayName,
+        viaApiKey: !!req.viaApiKey,
       });
 
       // The scanners never downgrade an available title, so it is done here.

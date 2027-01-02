@@ -282,6 +282,8 @@ const IssueDetails = () => {
       <ReplaceFileModal
         show={showReplaceModal}
         mediaId={issueData.media.id}
+        tmdbId={issueData.media.tmdbId}
+        issueId={issueData.id}
         mediaType={issueData.media.mediaType}
         version={replaceVersion}
         seasonNumber={issueData.problemSeason || undefined}

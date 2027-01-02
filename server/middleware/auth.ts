@@ -21,6 +21,7 @@ export const checkUser: Middleware = async (req, _res, next) => {
     }
 
     user = await userRepository.findOne({ where: { id: userId } });
+    req.viaApiKey = true;
   } else if (req.session?.userId) {
     const userRepository = getRepository(User);
 
