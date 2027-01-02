@@ -14,6 +14,7 @@ import type { MediaRequest } from '@server/entity/MediaRequest';
 import type { QuotaResponse } from '@server/interfaces/api/userInterfaces';
 import { Permission } from '@server/lib/permissions';
 import type { Collection } from '@server/models/Collection';
+import { isSameVersion, versionKey } from '@server/utils/mediaVersion';
 import axios from 'axios';
 import { useCallback, useEffect, useState } from 'react';
 import { useIntl } from 'react-intl';
@@ -24,16 +25,20 @@ const messages = defineMessages('components.RequestModal', {
   requestSuccess: '<strong>{title}</strong> requested successfully!',
   requestcollectiontitle: 'Request Collection',
   requestcollection4ktitle: 'Request Collection in 4K',
+  requestcollection3dtitle: 'Request Collection in 3D',
   requesterror: 'Something went wrong while submitting the request.',
   selectmovies: 'Select Movie(s)',
   requestmovies: 'Request {count} {count, plural, one {Movie} other {Movies}}',
   requestmovies4k:
     'Request {count} {count, plural, one {Movie} other {Movies}} in 4K',
+  requestmovies3d:
+    'Request {count} {count, plural, one {Movie} other {Movies}} in 3D',
 });
 
 interface RequestModalProps extends React.HTMLAttributes<HTMLDivElement> {
   tmdbId: number;
   is4k?: boolean;
+  is3d?: boolean;
   onCancel?: () => void;
   onComplete?: (newStatus: MediaStatus) => void;
   onUpdating?: (isUpdating: boolean) => void;
@@ -45,7 +50,9 @@ const CollectionRequestModal = ({
   tmdbId,
   onUpdating,
   is4k = false,
+  is3d = false,
 }: RequestModalProps) => {
+  const statusKey = versionKey('status', { is4k, is3d });
   const [isUpdating, setIsUpdating] = useState(false);
   const [requestOverrides, setRequestOverrides] =
     useState<RequestOverrides | null>(null);
@@ -80,11 +87,11 @@ const CollectionRequestModal = ({
           ...(part.mediaInfo?.requests ?? [])
             .filter(
               (request) =>
-                request.is4k === is4k &&
+                isSameVersion(request, { is4k, is3d }) &&
                 request.status !== MediaRequestStatus.DECLINED &&
                 request.status !== MediaRequestStatus.COMPLETED
             )
-            .map((part) => part.id),
+            .map(() => part.id),
         ];
       },
       [] as number[]
@@ -94,10 +101,8 @@ const CollectionRequestModal = ({
       .filter(
         (part) =>
           part.mediaInfo &&
-          (part.mediaInfo[is4k ? 'status4k' : 'status'] ===
-            MediaStatus.AVAILABLE ||
-            part.mediaInfo[is4k ? 'status4k' : 'status'] ===
-              MediaStatus.PROCESSING) &&
+          part.mediaInfo[statusKey] !== MediaStatus.UNKNOWN &&
+          part.mediaInfo[statusKey] !== MediaStatus.DELETED &&
           !requestedParts.includes(part.id)
       )
       .map((part) => part.id);
@@ -171,7 +176,7 @@ const CollectionRequestModal = ({
 
     return (part?.mediaInfo?.requests ?? []).find(
       (request) =>
-        request.is4k === is4k &&
+        isSameVersion(request, { is4k, is3d }) &&
         request.status !== MediaRequestStatus.DECLINED &&
         request.status !== MediaRequestStatus.COMPLETED
     );
@@ -206,6 +211,7 @@ const CollectionRequestModal = ({
             mediaId: part.id,
             mediaType: 'movie',
             is4k,
+            is3d,
             ...overrideParams,
           });
         })
@@ -246,6 +252,7 @@ const CollectionRequestModal = ({
     intl,
     selectedParts,
     is4k,
+    is3d,
   ]);
 
   const hasAutoApprove = hasPermission(
@@ -269,9 +276,11 @@ const CollectionRequestModal = ({
       onCancel={onCancel}
       onOk={sendRequest}
       title={intl.formatMessage(
-        is4k
-          ? messages.requestcollection4ktitle
-          : messages.requestcollectiontitle
+        is3d
+          ? messages.requestcollection3dtitle
+          : is4k
+            ? messages.requestcollection4ktitle
+            : messages.requestcollectiontitle
       )}
       subTitle={data?.name}
       okText={
@@ -280,7 +289,11 @@ const CollectionRequestModal = ({
           : selectedParts.length === 0
             ? intl.formatMessage(messages.selectmovies)
             : intl.formatMessage(
-                is4k ? messages.requestmovies4k : messages.requestmovies,
+                is3d
+                  ? messages.requestmovies3d
+                  : is4k
+                    ? messages.requestmovies4k
+                    : messages.requestmovies,
                 {
                   count: selectedParts.length,
                 }
@@ -370,10 +383,8 @@ const CollectionRequestModal = ({
                       const partRequest = getPartRequest(part.id);
                       const partMedia =
                         part.mediaInfo &&
-                        part.mediaInfo[is4k ? 'status4k' : 'status'] !==
-                          MediaStatus.UNKNOWN &&
-                        part.mediaInfo[is4k ? 'status4k' : 'status'] !==
-                          MediaStatus.DELETED
+                        part.mediaInfo[statusKey] !== MediaStatus.UNKNOWN &&
+                        part.mediaInfo[statusKey] !== MediaStatus.DELETED
                           ? part.mediaInfo
                           : undefined;
 
@@ -480,23 +491,25 @@ const CollectionRequestModal = ({
                                 )}
                               </Badge>
                             )}
-                            {!partMedia &&
+                            {((!partMedia &&
                               partRequest?.status ===
-                                MediaRequestStatus.PENDING && (
-                                <Badge badgeType="warning">
-                                  {intl.formatMessage(globalMessages.pending)}
-                                </Badge>
-                              )}
+                                MediaRequestStatus.PENDING) ||
+                              partMedia?.[statusKey] ===
+                                MediaStatus.PENDING) && (
+                              <Badge badgeType="warning">
+                                {intl.formatMessage(globalMessages.pending)}
+                              </Badge>
+                            )}
                             {((!partMedia &&
                               partRequest?.status ===
                                 MediaRequestStatus.APPROVED) ||
-                              partMedia?.[is4k ? 'status4k' : 'status'] ===
+                              partMedia?.[statusKey] ===
                                 MediaStatus.PROCESSING) && (
                               <Badge badgeType="primary">
                                 {intl.formatMessage(globalMessages.requested)}
                               </Badge>
                             )}
-                            {partMedia?.[is4k ? 'status4k' : 'status'] ===
+                            {partMedia?.[statusKey] ===
                               MediaStatus.AVAILABLE && (
                               <Badge badgeType="success">
                                 {intl.formatMessage(globalMessages.available)}
@@ -524,6 +537,7 @@ const CollectionRequestModal = ({
         <AdvancedRequester
           type="movie"
           is4k={is4k}
+          is3d={is3d}
           onChange={(overrides) => {
             setRequestOverrides(overrides);
           }}

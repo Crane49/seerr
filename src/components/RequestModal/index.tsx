@@ -66,6 +66,7 @@ const RequestModal = ({
           tmdbId={tmdbId}
           onUpdating={onUpdating}
           is4k={is4k}
+          is3d={is3d}
         />
       )}
     </Transition>
