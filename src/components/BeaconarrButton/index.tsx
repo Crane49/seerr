@@ -1,8 +1,8 @@
+import BeaconarrLogo from '@app/assets/services/beaconarr.svg';
 import Button from '@app/components/Common/Button';
 import Tooltip from '@app/components/Common/Tooltip';
 import useBeaconarrUrl from '@app/hooks/useBeaconarr';
 import defineMessages from '@app/utils/defineMessages';
-import { SignalIcon } from '@heroicons/react/24/solid';
 import { MediaStatus } from '@server/constants/media';
 import type Media from '@server/entity/Media';
 import { useIntl } from 'react-intl';
@@ -48,7 +48,7 @@ const BeaconarrButton = ({
         aria-label={label}
         className="ml-2 first:ml-0"
       >
-        <SignalIcon className="!mr-0" />
+        <BeaconarrLogo className="!mr-0" />
       </Button>
     </Tooltip>
   );
