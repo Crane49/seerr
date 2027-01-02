@@ -86,6 +86,12 @@ export interface ReplaceFileResult {
   searchStarted: boolean;
 }
 
+/**
+ * Whether a search was started, or why Radarr/Sonarr would find nothing:
+ * the title is not released yet, or nothing that is monitored is missing.
+ */
+export type SearchMissingResult = 'started' | 'unreleased' | 'nothing_missing';
+
 interface QueueResponse<QueueItemAppendT> {
   page: number;
   pageSize: number;
