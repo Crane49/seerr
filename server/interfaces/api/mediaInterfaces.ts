@@ -1,3 +1,4 @@
+import type { SearchMissingResult } from '@server/api/servarr/base';
 import type { MediaType } from '@server/constants/media';
 import type { ReplacementReason } from '@server/constants/replacement';
 import type Media from '@server/entity/Media';
@@ -40,6 +41,10 @@ export interface MediaFilesResponse {
 export interface ReplaceMediaFileResponse {
   releaseBlocked: boolean;
   searchStarted: boolean;
+}
+
+export interface SearchMediaResponse {
+  result: SearchMissingResult;
 }
 
 export interface MediaReplacementResult {

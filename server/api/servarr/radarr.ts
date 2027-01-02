@@ -1,6 +1,10 @@
 import logger from '@server/logger';
 import type { AxiosResponse } from 'axios';
-import type { HistoryItem, ReplaceFileResult } from './base';
+import type {
+  HistoryItem,
+  ReplaceFileResult,
+  SearchMissingResult,
+} from './base';
 import ServarrBase from './base';
 
 export interface RadarrMovieOptions {
@@ -322,6 +326,35 @@ class RadarrAPI extends ServarrBase<{ movieId: number }> {
     }
   };
 
+  /** Searches again for a movie in the library that has no file yet. */
+  public async searchMissingMovie(
+    movie: RadarrMovie
+  ): Promise<SearchMissingResult> {
+    if (movie.hasFile) {
+      return 'nothing_missing';
+    }
+
+    // Radarr skips this check for searches started through its API, and could
+    // grab a fake or a cinema recording
+    if (!movie.isAvailable) {
+      return 'unreleased';
+    }
+
+    if (!movie.monitored) {
+      await this.monitorMovie(movie.id);
+    }
+    await this.runCommand('MoviesSearch', { movieIds: [movie.id] });
+
+    return 'started';
+  }
+
+  private async monitorMovie(movieId: number): Promise<void> {
+    await this.axios.put('/movie/editor', {
+      movieIds: [movieId],
+      monitored: true,
+    });
+  }
+
   public async replaceMovieFile(
     movieId: number,
     fileId: number
@@ -337,12 +370,7 @@ class RadarrAPI extends ServarrBase<{ movieId: number }> {
       deleteFile: async () => {
         await this.axios.delete(`/moviefile/${fileId}`);
       },
-      monitor: async () => {
-        await this.axios.put('/movie/editor', {
-          movieIds: [movieId],
-          monitored: true,
-        });
-      },
+      monitor: () => this.monitorMovie(movieId),
       search: () => this.runCommand('MoviesSearch', { movieIds: [movieId] }),
     });
   }

@@ -1,6 +1,7 @@
 import ButtonWithDropdown from '@app/components/Common/ButtonWithDropdown';
 import RequestModal from '@app/components/RequestModal';
 import useSettings from '@app/hooks/useSettings';
+import useToasts from '@app/hooks/useToasts';
 import { Permission, useUser } from '@app/hooks/useUser';
 import globalMessages from '@app/i18n/globalMessages';
 import defineMessages from '@app/utils/defineMessages';
@@ -8,11 +9,15 @@ import { ArrowDownTrayIcon } from '@heroicons/react/24/outline';
 import {
   CheckIcon,
   InformationCircleIcon,
+  MagnifyingGlassIcon,
   XMarkIcon,
 } from '@heroicons/react/24/solid';
 import { MediaRequestStatus, MediaStatus } from '@server/constants/media';
 import type Media from '@server/entity/Media';
 import type { MediaRequest } from '@server/entity/MediaRequest';
+import type { SearchMediaResponse } from '@server/interfaces/api/mediaInterfaces';
+import type { MediaVersion } from '@server/utils/mediaVersion';
+import { getVersion } from '@server/utils/mediaVersion';
 import axios from 'axios';
 import { useMemo, useState } from 'react';
 import { useIntl } from 'react-intl';
@@ -38,6 +43,16 @@ const messages = defineMessages('components.RequestButton', {
     'Approve {requestCount, plural, one {4K Request} other {{requestCount} 4K Requests}}',
   decline4krequests:
     'Decline {requestCount, plural, one {4K Request} other {{requestCount} 4K Requests}}',
+  searchagain: 'Search Again',
+  searchagain4k: 'Search Again in 4K',
+  searchagain3d: 'Search Again in 3D',
+  searchstarted: '{arr} is searching for a download.',
+  searchunreleased:
+    'Not released yet. {arr} is still waiting for the release date.',
+  searchnothingmissing:
+    '{arr} has nothing left to search for. Anything already downloaded will show up here soon.',
+  searchnotfound: 'This title is no longer in {arr}.',
+  searcherror: 'Something went wrong while starting the search in {arr}.',
 });
 
 interface ButtonOption {
@@ -72,6 +87,8 @@ const RequestButton = ({
   const [showRequest4kModal, setShowRequest4kModal] = useState(false);
   const [showRequest3dModal, setShowRequest3dModal] = useState(false);
   const [editRequest, setEditRequest] = useState(false);
+  const { addToast } = useToasts();
+  const [isSearching, setIsSearching] = useState(false);
 
   // All pending requests
   const activeRequests = media?.requests.filter(
@@ -133,6 +150,52 @@ const RequestButton = ({
 
     onUpdate();
     mutate('/api/v1/request/count');
+  };
+
+  const searchAgain = async (version: MediaVersion) => {
+    if (!media || isSearching) {
+      return;
+    }
+
+    const arr = mediaType === 'movie' ? 'Radarr' : 'Sonarr';
+
+    setIsSearching(true);
+    try {
+      const {
+        data: { result },
+      } = await axios.post<SearchMediaResponse>(
+        `/api/v1/media/${media.id}/search`,
+        { is4k: version === '4k', is3d: version === '3d' }
+      );
+
+      addToast(
+        intl.formatMessage(
+          result === 'started'
+            ? messages.searchstarted
+            : result === 'unreleased'
+              ? messages.searchunreleased
+              : messages.searchnothingmissing,
+          { arr }
+        ),
+        {
+          appearance: result === 'started' ? 'success' : 'info',
+          autoDismiss: true,
+        }
+      );
+      onUpdate();
+    } catch (e) {
+      addToast(
+        intl.formatMessage(
+          axios.isAxiosError(e) && e.response?.status === 404
+            ? messages.searchnotfound
+            : messages.searcherror,
+          { arr }
+        ),
+        { appearance: 'error', autoDismiss: true }
+      );
+    } finally {
+      setIsSearching(false);
+    }
   };
 
   const buttons: ButtonOption[] = [];
@@ -430,6 +493,33 @@ const RequestButton = ({
       svg: <ArrowDownTrayIcon />,
     });
   }
+
+  // Search again for versions that were requested but are not complete yet
+  (['', '4k', '3d'] as const).forEach((version) => {
+    const status = media?.[`status${version}`];
+
+    if (
+      (status === MediaStatus.PROCESSING ||
+        status === MediaStatus.PARTIALLY_AVAILABLE) &&
+      (hasPermission(Permission.MANAGE_REQUESTS) ||
+        media?.requests.some(
+          (request) =>
+            request.requestedBy.id === user?.id &&
+            getVersion(request) === version &&
+            (request.status === MediaRequestStatus.APPROVED ||
+              request.status === MediaRequestStatus.COMPLETED)
+        ))
+    ) {
+      buttons.push({
+        id: `search-again${version}`,
+        text: intl.formatMessage(messages[`searchagain${version}`]),
+        action: () => {
+          searchAgain(version);
+        },
+        svg: <MagnifyingGlassIcon />,
+      });
+    }
+  });
 
   // When only 4K or 3D can be requested, keep the main button as "Request" and
   // list the versions in the dropdown, so it looks the same for every title

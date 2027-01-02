@@ -1,12 +1,20 @@
-import type { ReplaceFileResult } from '@server/api/servarr/base';
+import type {
+  ReplaceFileResult,
+  SearchMissingResult,
+} from '@server/api/servarr/base';
 import RadarrAPI, { type RadarrMovie } from '@server/api/servarr/radarr';
 import SonarrAPI from '@server/api/servarr/sonarr';
 import TautulliAPI from '@server/api/tautulli';
 import TheMovieDb from '@server/api/themoviedb';
-import { MediaStatus, MediaType } from '@server/constants/media';
+import {
+  MediaRequestStatus,
+  MediaStatus,
+  MediaType,
+} from '@server/constants/media';
 import { UserType } from '@server/constants/user';
 import { getRepository } from '@server/datasource';
 import Media from '@server/entity/Media';
+import { MediaRequest } from '@server/entity/MediaRequest';
 import Season from '@server/entity/Season';
 import { User } from '@server/entity/User';
 import type {
@@ -16,6 +24,7 @@ import type {
   MediaResultsResponse,
   MediaWatchDataResponse,
   ReplaceMediaFileResponse,
+  SearchMediaResponse,
 } from '@server/interfaces/api/mediaInterfaces';
 import type { ReplacementDetails } from '@server/lib/mediaReplacements';
 import {
@@ -179,6 +188,37 @@ const getReplaceableFiles = async (
         episodesInFile(fileId).map((episode) => episode.id)
       ),
   };
+};
+
+/** Returns undefined if the title is not in Radarr/Sonarr. */
+const searchMissing = async (
+  media: Media,
+  serviceSettings: RadarrSettings | SonarrSettings
+): Promise<SearchMissingResult | undefined> => {
+  if (media.mediaType === MediaType.MOVIE) {
+    const radarr = new RadarrAPI({
+      apiKey: serviceSettings.apiKey,
+      url: RadarrAPI.buildUrl(serviceSettings, '/api/v3'),
+    });
+    const movie = (await radarr.getLibraryMoviesByTmdbId(media.tmdbId)).find(
+      (m) => m.tmdbId === media.tmdbId
+    );
+
+    return movie && radarr.searchMissingMovie(movie);
+  }
+
+  const sonarr = new SonarrAPI({
+    apiKey: serviceSettings.apiKey,
+    url: SonarrAPI.buildUrl(serviceSettings, '/api/v3'),
+  });
+  const tvdbId = await findTvdbId(media);
+  const series = (await sonarr.getLibrarySeriesByTvdbId(tvdbId)).find(
+    (s) => s.tvdbId === tvdbId
+  );
+
+  return series?.id
+    ? sonarr.searchMissingEpisodes(series.id, series.monitored)
+    : undefined;
 };
 
 mediaRoutes.get('/', async (req, res, next) => {
@@ -424,6 +464,72 @@ mediaRoutes.post<
     }
   }
 );
+
+// Must stay above /:id/:status, which would otherwise match this path
+mediaRoutes.post<
+  { id: string },
+  SearchMediaResponse,
+  { is4k?: boolean; is3d?: boolean }
+>('/:id/search', isAuthenticated(), async (req, res, next) => {
+  try {
+    const media = await getRepository(Media).findOneOrFail({
+      where: { id: Number(req.params.id) },
+    });
+    const version = parseVersion(req.body);
+
+    if (!req.user?.hasPermission(Permission.MANAGE_REQUESTS)) {
+      const ownRequests = await getRepository(MediaRequest).find({
+        where: {
+          media: { id: media.id },
+          requestedBy: { id: req.user?.id },
+          status: In([
+            MediaRequestStatus.APPROVED,
+            MediaRequestStatus.COMPLETED,
+          ]),
+        },
+      });
+
+      if (!ownRequests.some((request) => isSameVersion(request, version))) {
+        return next({
+          status: 403,
+          message: 'You do not have permission to search for this title.',
+        });
+      }
+    }
+
+    const serviceSettings = findServiceSettings(media, version);
+
+    if (!serviceSettings) {
+      return next({ status: 409, message: 'No server configured.' });
+    }
+
+    const result = await searchMissing(media, serviceSettings);
+
+    if (!result) {
+      return next({ status: 404, message: 'Title not found on the server' });
+    }
+
+    logger.info('Searching again for requested media', {
+      label: 'Media',
+      mediaId: media.id,
+      userId: req.user?.id,
+      version: getVersion(version) || 'standard',
+      result,
+    });
+
+    return res.status(200).json({ result });
+  } catch (e) {
+    if (e instanceof EntityNotFoundError) {
+      return next({ status: 404, message: 'Media not found' });
+    }
+    logger.error('Something went wrong searching for media', {
+      label: 'Media',
+      mediaId: req.params.id,
+      errorMessage: e.message,
+    });
+    next({ status: 500, message: 'Failed to search for media' });
+  }
+});
 
 mediaRoutes.post<
   {

@@ -8000,6 +8000,50 @@ paths:
                     type: boolean
         '404':
           description: The media item or file does not exist
+  /media/{mediaId}/search:
+    post:
+      summary: Search again for a requested title
+      description: Makes Radarr/Sonarr search again for a movie, or for the missing episodes of a series. Requires the `MANAGE_REQUESTS` permission, or an approved request of your own for the title.
+      tags:
+        - media
+      parameters:
+        - in: path
+          name: mediaId
+          description: Media ID
+          required: true
+          example: '1'
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                is4k:
+                  type: boolean
+                  example: false
+                is3d:
+                  type: boolean
+                  example: false
+      responses:
+        '200':
+          description: The title was found on the server
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  result:
+                    type: string
+                    enum: [started, unreleased, nothing_missing]
+                    description: No search is started unless this is `started`
+        '403':
+          description: You have no approved request for this title
+        '404':
+          description: The media item does not exist, or is not in Radarr/Sonarr
+        '409':
+          description: No server is configured
   /media/{mediaId}/{status}:
     post:
       summary: Update media status

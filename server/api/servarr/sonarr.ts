@@ -1,6 +1,10 @@
 import logger from '@server/logger';
 import type { AxiosResponse } from 'axios';
-import type { HistoryItem, ReplaceFileResult } from './base';
+import type {
+  HistoryItem,
+  ReplaceFileResult,
+  SearchMissingResult,
+} from './base';
 import ServarrBase from './base';
 
 export interface SonarrSeason {
@@ -457,6 +461,39 @@ class SonarrAPI extends ServarrBase<{
         { cause: e }
       );
     }
+  }
+
+  /** Searches again for the monitored episodes that have aired without a file. */
+  public async searchMissingEpisodes(
+    seriesId: number,
+    isMonitored: boolean
+  ): Promise<SearchMissingResult> {
+    const missing = (await this.getEpisodes(seriesId)).filter(
+      (episode) => episode.monitored && !episode.hasFile
+    );
+
+    if (missing.length === 0) {
+      return 'nothing_missing';
+    }
+
+    if (
+      !missing.some(
+        ({ airDateUtc }) => airDateUtc && Date.parse(airDateUtc) <= Date.now()
+      )
+    ) {
+      return 'unreleased';
+    }
+
+    // Sonarr rejects every release for a series that is not monitored
+    if (!isMonitored) {
+      await this.axios.put('/series/editor', {
+        seriesIds: [seriesId],
+        monitored: true,
+      });
+    }
+    await this.runCommand('MissingEpisodeSearch', { seriesId });
+
+    return 'started';
   }
 
   /** A file can hold several episodes, so all of them are searched for. */
