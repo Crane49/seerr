@@ -187,9 +187,9 @@ const MovieDetails = ({ movie }: MovieDetailsProps) => {
     mediaUrl: data?.mediaInfo?.mediaUrl,
     mediaUrl4k: data?.mediaInfo?.mediaUrl4k,
     mediaUrl3d: data?.mediaInfo?.mediaUrl3d,
-    iOSPlexUrl: data?.mediaInfo?.iOSPlexUrl,
-    iOSPlexUrl4k: data?.mediaInfo?.iOSPlexUrl4k,
-    iOSPlexUrl3d: data?.mediaInfo?.iOSPlexUrl3d,
+    plexAppUrl: data?.mediaInfo?.plexAppUrl,
+    plexAppUrl4k: data?.mediaInfo?.plexAppUrl4k,
+    plexAppUrl3d: data?.mediaInfo?.plexAppUrl3d,
   });
 
   if (!data && !error) {

@@ -269,9 +269,9 @@ class Media {
   public mediaUrl4k?: string;
   public mediaUrl3d?: string;
 
-  public iOSPlexUrl?: string;
-  public iOSPlexUrl4k?: string;
-  public iOSPlexUrl3d?: string;
+  public plexAppUrl?: string;
+  public plexAppUrl4k?: string;
+  public plexAppUrl3d?: string;
 
   public tautulliUrl?: string;
   public tautulliUrl4k?: string;
@@ -383,6 +383,16 @@ class Media {
     const { externalUrl: tautulliUrl } = getSettings().tautulli;
 
     if (getSettings().main.mediaServerType == MediaServerType.PLEX) {
+      const buildPlexAppUrl = (ratingKey: string) => {
+        const metadataPath = `%2Flibrary%2Fmetadata%2F${ratingKey}`;
+        const itemPath =
+          this.mediaType === MediaType.TV
+            ? `unmatched/tv/${metadataPath}`
+            : `unmatched/${metadataPath}`;
+
+        return `plex://libraries/${machineId}/${itemPath}`;
+      };
+
       if (this.ratingKey) {
         this.mediaUrl = `${
           webAppUrl ? webAppUrl : 'https://app.plex.tv/desktop'
@@ -390,7 +400,7 @@ class Media {
           this.ratingKey
         }`;
 
-        this.iOSPlexUrl = `plex://preplay/?metadataKey=%2Flibrary%2Fmetadata%2F${this.ratingKey}&server=${machineId}`;
+        this.plexAppUrl = buildPlexAppUrl(this.ratingKey);
 
         if (tautulliUrl) {
           this.tautulliUrl = `${tautulliUrl}/info?rating_key=${this.ratingKey}`;
@@ -404,7 +414,7 @@ class Media {
           this.ratingKey4k
         }`;
 
-        this.iOSPlexUrl4k = `plex://preplay/?metadataKey=%2Flibrary%2Fmetadata%2F${this.ratingKey4k}&server=${machineId}`;
+        this.plexAppUrl4k = buildPlexAppUrl(this.ratingKey4k);
 
         if (tautulliUrl) {
           this.tautulliUrl4k = `${tautulliUrl}/info?rating_key=${this.ratingKey4k}`;
@@ -418,7 +428,7 @@ class Media {
           this.ratingKey3d
         }`;
 
-        this.iOSPlexUrl3d = `plex://preplay/?metadataKey=%2Flibrary%2Fmetadata%2F${this.ratingKey3d}&server=${machineId}`;
+        this.plexAppUrl3d = buildPlexAppUrl(this.ratingKey3d);
       }
     } else {
       const pageName =

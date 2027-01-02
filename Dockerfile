@@ -1,6 +1,6 @@
 # The default base image needs a Docker login. Builds without one can pass a public
 # Node image instead (see .github/workflows/raspberry-pi-image.yml).
-ARG NODE_IMAGE=dhi.io/node:22-alpine3.24-dev@sha256:31a9f092cdf2d7e2eddebf5d80494341daa7efe344f6f5aebce01a5b19ad9944
+ARG NODE_IMAGE=dhi.io/node:22-alpine3.24-dev@sha256:6f1626d192929f297eef57e753173b26dc60e25bcb441f0c174017dae3b43434
 
 FROM ${NODE_IMAGE} AS base
 ARG SOURCE_DATE_EPOCH

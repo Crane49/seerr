@@ -184,8 +184,8 @@ const TvDetails = ({ tv }: TvDetailsProps) => {
   const { mediaUrl: plexUrl, mediaUrl4k: plexUrl4k } = useDeepLinks({
     mediaUrl: data?.mediaInfo?.mediaUrl,
     mediaUrl4k: data?.mediaInfo?.mediaUrl4k,
-    iOSPlexUrl: data?.mediaInfo?.iOSPlexUrl,
-    iOSPlexUrl4k: data?.mediaInfo?.iOSPlexUrl4k,
+    plexAppUrl: data?.mediaInfo?.plexAppUrl,
+    plexAppUrl4k: data?.mediaInfo?.plexAppUrl4k,
   });
 
   if (!data && !error) {
@@ -304,7 +304,9 @@ const TvDetails = ({ tv }: TvDetailsProps) => {
       .reduce((requestedSeasons, request) => {
         return [
           ...requestedSeasons,
-          ...request.seasons.map((sr) => sr.seasonNumber),
+          ...request.seasons
+            .filter((sr) => sr.status !== MediaRequestStatus.COMPLETED)
+            .map((sr) => sr.seasonNumber),
         ];
       }, [] as number[]);
 
@@ -865,9 +867,14 @@ const TvDetails = ({ tv }: TvDetailsProps) => {
                 const request = (data.mediaInfo?.requests ?? [])
                   .filter(
                     (r) =>
-                      !!r.seasons.find(
-                        (s) => s.seasonNumber === season.seasonNumber
-                      ) && !r.is4k
+                      !r.is4k &&
+                      r.status !== MediaRequestStatus.DECLINED &&
+                      r.status !== MediaRequestStatus.COMPLETED &&
+                      r.seasons.some(
+                        (s) =>
+                          s.seasonNumber === season.seasonNumber &&
+                          s.status !== MediaRequestStatus.COMPLETED
+                      )
                   )
                   .sort(
                     (a, b) =>
@@ -877,9 +884,14 @@ const TvDetails = ({ tv }: TvDetailsProps) => {
                 const request4k = (data.mediaInfo?.requests ?? [])
                   .filter(
                     (r) =>
-                      !!r.seasons.find(
-                        (s) => s.seasonNumber === season.seasonNumber
-                      ) && r.is4k
+                      r.is4k &&
+                      r.status !== MediaRequestStatus.DECLINED &&
+                      r.status !== MediaRequestStatus.COMPLETED &&
+                      r.seasons.some(
+                        (s) =>
+                          s.seasonNumber === season.seasonNumber &&
+                          s.status !== MediaRequestStatus.COMPLETED
+                      )
                   )
                   .sort(
                     (a, b) =>
@@ -936,7 +948,9 @@ const TvDetails = ({ tv }: TvDetailsProps) => {
                           )}
                           {((!mSeason &&
                             request?.status === MediaRequestStatus.PENDING) ||
-                            mSeason?.status === MediaStatus.PENDING) && (
+                            mSeason?.status === MediaStatus.PENDING ||
+                            (request?.status === MediaRequestStatus.PENDING &&
+                              mSeason?.status === MediaStatus.DELETED)) && (
                             <>
                               <div className="hidden md:flex">
                                 <Badge badgeType="warning">
@@ -980,7 +994,8 @@ const TvDetails = ({ tv }: TvDetailsProps) => {
                             </>
                           )}
                           {mSeason?.status === MediaStatus.DELETED &&
-                            request?.status !== MediaRequestStatus.APPROVED && (
+                            request?.status !== MediaRequestStatus.APPROVED &&
+                            request?.status !== MediaRequestStatus.PENDING && (
                               <>
                                 <div className="hidden md:flex">
                                   <Badge badgeType="danger">
@@ -1022,7 +1037,9 @@ const TvDetails = ({ tv }: TvDetailsProps) => {
                             )}
                           {((!mSeason4k &&
                             request4k?.status === MediaRequestStatus.PENDING) ||
-                            mSeason?.status4k === MediaStatus.PENDING) &&
+                            mSeason4k?.status4k === MediaStatus.PENDING ||
+                            (request4k?.status === MediaRequestStatus.PENDING &&
+                              mSeason4k?.status4k === MediaStatus.DELETED)) &&
                             show4k && (
                               <>
                                 <div className="hidden md:flex">
@@ -1085,6 +1102,7 @@ const TvDetails = ({ tv }: TvDetailsProps) => {
                             )}
                           {mSeason4k?.status4k === MediaStatus.DELETED &&
                             request4k?.status !== MediaRequestStatus.APPROVED &&
+                            request4k?.status !== MediaRequestStatus.PENDING &&
                             show4k && (
                               <>
                                 <div className="hidden md:flex">

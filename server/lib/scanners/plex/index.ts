@@ -286,30 +286,39 @@ class PlexScanner
       }
     }
 
-    const has4k = otherMedia.some((media) => media.videoResolution === '4k');
-
-    await this.processMovie(mediaIds.tmdbId, {
-      is4k: has4k && this.enable4kMovie,
-      mediaAddedAt: new Date(plexitem.addedAt * 1000),
-      ratingKey: plexitem.ratingKey,
-      title: plexitem.title,
-    });
+    await this.processPlexMovieByTmdbId(plexitem, mediaIds.tmdbId, otherMedia);
   }
 
   private async processPlexMovieByTmdbId(
-    plexitem: PlexMetadata,
-    tmdbId: number
+    plexitem: PlexLibraryItem | PlexMetadata,
+    tmdbId: number,
+    versions: PlexLibraryItem['Media'] = plexitem.Media
   ) {
-    const has4k = plexitem.Media.some(
-      (media) => media.videoResolution === '4k'
+    const has4k =
+      this.enable4kMovie &&
+      versions.some((media) => media.videoResolution === '4k');
+    const hasStandard = versions.some(
+      (media) => media.videoResolution !== '4k'
     );
-
-    await this.processMovie(tmdbId, {
-      is4k: has4k && this.enable4kMovie,
+    const details = {
       mediaAddedAt: new Date(plexitem.addedAt * 1000),
       ratingKey: plexitem.ratingKey,
       title: plexitem.title,
-    });
+    };
+
+    if (hasStandard || !has4k) {
+      await this.processMovie(tmdbId, {
+        is4k: false,
+        ...details,
+      });
+    }
+
+    if (has4k) {
+      await this.processMovie(tmdbId, {
+        is4k: true,
+        ...details,
+      });
+    }
   }
 
   private async getTvShow({
