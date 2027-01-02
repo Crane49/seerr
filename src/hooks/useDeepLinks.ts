@@ -6,18 +6,48 @@ interface useDeepLinksProps {
   mediaUrl?: string;
   mediaUrl4k?: string;
   mediaUrl3d?: string;
-  iOSPlexUrl?: string;
-  iOSPlexUrl4k?: string;
-  iOSPlexUrl3d?: string;
+  plexAppUrl?: string;
+  plexAppUrl4k?: string;
+  plexAppUrl3d?: string;
 }
+
+const isMobileDevice = () => {
+  const userAgent = navigator.userAgent;
+  return (
+    /iPad|iPhone|iPod|Android/.test(userAgent) ||
+    (userAgent.includes('Mac') && navigator.maxTouchPoints > 1)
+  );
+};
+
+const isAndroid = () => /Android/.test(navigator.userAgent);
+
+const toAndroidIntentUrl = (plexUrl: string, fallbackUrl?: string) => {
+  if (!plexUrl.startsWith('plex://')) {
+    return plexUrl;
+  }
+
+  const intentParts = [
+    `intent://${plexUrl.slice('plex://'.length)}#Intent`,
+    'scheme=plex',
+    'package=com.plexapp.android',
+  ];
+
+  if (fallbackUrl) {
+    intentParts.push(
+      `S.browser_fallback_url=${encodeURIComponent(fallbackUrl)}`
+    );
+  }
+
+  return `${intentParts.join(';')};end`;
+};
 
 const useDeepLinks = ({
   mediaUrl,
   mediaUrl4k,
   mediaUrl3d,
-  iOSPlexUrl,
-  iOSPlexUrl4k,
-  iOSPlexUrl3d,
+  plexAppUrl,
+  plexAppUrl4k,
+  plexAppUrl3d,
 }: useDeepLinksProps) => {
   const [returnedMediaUrl, setReturnedMediaUrl] = useState(mediaUrl);
   const [returnedMediaUrl4k, setReturnedMediaUrl4k] = useState(mediaUrl4k);
@@ -25,23 +55,25 @@ const useDeepLinks = ({
   const settings = useSettings();
 
   useEffect(() => {
-    if (
-      settings.currentSettings.mediaServerType === MediaServerType.PLEX &&
-      (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
-        (navigator.userAgent.includes('Mac') && navigator.maxTouchPoints > 1))
-    ) {
-      setReturnedMediaUrl(iOSPlexUrl);
-      setReturnedMediaUrl4k(iOSPlexUrl4k);
-      setReturnedMediaUrl3d(iOSPlexUrl3d);
-    } else {
-      setReturnedMediaUrl(mediaUrl);
-      setReturnedMediaUrl4k(mediaUrl4k);
-      setReturnedMediaUrl3d(mediaUrl3d);
-    }
+    const selectUrl = (appUrl?: string, webUrl?: string) => {
+      if (
+        settings.currentSettings.mediaServerType === MediaServerType.PLEX &&
+        isMobileDevice() &&
+        appUrl
+      ) {
+        return isAndroid() ? toAndroidIntentUrl(appUrl, webUrl) : appUrl;
+      }
+
+      return webUrl;
+    };
+
+    setReturnedMediaUrl(selectUrl(plexAppUrl, mediaUrl));
+    setReturnedMediaUrl4k(selectUrl(plexAppUrl4k, mediaUrl4k));
+    setReturnedMediaUrl3d(selectUrl(plexAppUrl3d, mediaUrl3d));
   }, [
-    iOSPlexUrl,
-    iOSPlexUrl4k,
-    iOSPlexUrl3d,
+    plexAppUrl,
+    plexAppUrl4k,
+    plexAppUrl3d,
     mediaUrl,
     mediaUrl4k,
     mediaUrl3d,
